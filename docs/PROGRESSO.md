@@ -31,6 +31,14 @@ Limite atual: ainda não existem comandos de auditoria. Os argumentos e resultad
 
 ## Fase 1 concluída: configuração e perfis
 
-Testes escritos primeiro para TOML padrão e inválido, criação sem sobrescrita, permissões privadas, caminho XDG, precedência da CLI, perfis, seleção de ferramentas e diretórios, e validação numérica. Antes da implementação, oito testes falharam em opções e ações de configuração ausentes. O código passou a oferecer configuração TOML, padrões, geração segura, validação, perfis e prévia da seleção.
+Testes escritos primeiro para TOML padrão e inválido, criação sem sobrescrita, permissões privadas, caminho XDG, precedência da CLI, perfis, seleção de ferramentas e diretórios, e validação numérica. Antes da implementação, oito testes falharam em opções e ações de configuração ausentes. O código passou a oferecer configuração TOML, padrões, geração segura, validação, perfis e prévia da seleção. Os 20 testes da CLI e configuração passaram no Docker descartável; a fase permanece documentada como concluída.
 
-A suíte ampliada e o Clippy ainda estão em validação no Docker. O executor e as integrações permanecem pendentes.
+## Fase 2 em andamento: executor sequencial
+
+Foram adicionados `src/runner.rs` e `src/lib.rs` para executar comandos em sequência sem shell, capturar stdout e stderr simultaneamente, registrar PID e duração, classificar sucesso/falha/erro/timeout/interrupção, aplicar timeout e cancelar o grupo de processos. A elevação é opcional por tarefa e usa um wrapper configurável; os testes usam um wrapper fictício e subprocessos controlados. O observador recebe eventos de início e término para a futura interface de atividade.
+
+Os 12 testes do executor cobrem saída simultânea extensa, códigos de saída, continuidade após falha, comando ausente, timeout, cancelamento, tarefas pendentes, elevação simulada, argumentos separados e eventos do observador. O ciclo TDD começou com a falha esperada por falta do módulo `runner`; a validação posterior encontrou um erro de tipo no adaptador sem observador, que foi corrigido.
+
+A validação final ainda não passou: `scripts/dev.sh check` foi tentado, mas a sessão atual não consegue acessar o Docker. `newgrp docker` falhou ao assumir o grupo e o daemon recusou acesso ao socket. Nenhum teste Rust nem aplicação foi executado no host. Portanto, a fase segue aberta; ainda é necessário rodar `scripts/dev.sh fmt`, `scripts/dev.sh check` e `scripts/dev.sh run --help` no container descartável, corrigir eventuais falhas e só então revisar e criar o commit local. O código também ainda não está conectado aos comandos de auditoria.
+
+Limitação conhecida: o executor armazena stdout e stderr integralmente em memória. A integração com o relatório deverá gravar a saída incrementalmente antes de ser usada por verificações que produzam grandes volumes de texto.

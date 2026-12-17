@@ -2,7 +2,7 @@
 
 O SimpleSecurity é um projeto de CLI em Rust para reunir verificações de segurança existentes no Linux em um único comando. O foco inicial é o Arch Linux. Ele foi concebido para executar as ferramentas sequencialmente, apresentar seus resultados e salvar um relatório local.
 
-**Estado: implementação inicial.** O binário `security` oferece ajuda, validação de argumentos, perfis, configuração TOML e prévia do plano. As auditorias, relatórios e integrações ainda estão em desenvolvimento e não estão disponíveis para uso.
+**Estado: implementação inicial.** O binário `security` oferece ajuda, validação de argumentos, perfis, configuração TOML e prévia do plano. O código também contém um executor sequencial de subprocessos com captura de saída, duração, timeout, cancelamento e solicitação de privilégio por subprocesso. Esse executor ainda não está ligado aos comandos de auditoria. Auditorias, relatórios e integrações ainda estão em desenvolvimento e não estão disponíveis para uso.
 
 O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a investigar problemas, mas não comprovam que um sistema esteja seguro ou comprometido.
 
@@ -16,7 +16,7 @@ O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a invest
 - Identificação de dependências ausentes, oferta explícita de instalação quando suportada e solicitação de privilégios apenas quando necessários.
 - Configuração padrão utilizável e acompanhamento local do estado, tempo e saída de cada processo.
 
-A aplicação não terá telemetria, execução automática, interface gráfica, banco de dados ou servidor. Não excluirá arquivos nem alterará automaticamente configurações de segurança. A atualização de assinaturas será uma operação explícita, pois acessa a rede e altera a base local.
+A aplicação não terá telemetria, execução automática, interface gráfica, banco de dados ou servidor. Não excluirá arquivos nem alterará automaticamente configurações de segurança. A atualização de assinaturas será uma operação explícita, pois acessa a rede e altera a base local. O executor atual mantém stdout e stderr em memória; a integração com relatórios deverá tratá-los incrementalmente antes de executar verificações que possam produzir saída extensa.
 
 ## Requisitos e instalação
 

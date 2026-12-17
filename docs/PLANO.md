@@ -136,13 +136,15 @@ Referências do ambiente estão na [documentação de execução Docker](https:/
 | --- | --- | --- |
 | 0 | Ambiente Docker, runner local, pacote mínimo e teste inicial. Demonstrar execução sem acesso aos diretórios ou serviços do host. | `build: add disposable development environment` |
 | 1 concluída | CLI inicial, configuração TOML, perfis e validação. Os 20 testes e a prévia de rede passaram em Docker. | `feat: add cli and validated configuration` |
-| 2 | Executor sequencial, captura, sinais, duração e privilégios simulados. Demonstrar sucesso, erro, processo travado e cancelamento com processos fictícios. | `feat: add sequential process execution` |
+| 2 em andamento | Módulo executor sequencial escrito com testes para captura simultânea, falhas, timeout, cancelamento, argumentos e wrapper de privilégio simulado. A validação integral da versão atual e a demonstração controlada ainda estão pendentes; não integrar auditorias antes de passar `scripts/dev.sh check` em Docker. | `feat: add sequential process execution` |
 | 3 | Relatórios incrementais e resumo. Demonstrar estados combinados, códigos de saída, cobertura parcial, consulta e relatório preservado após interrupção. | `feat: preserve audit reports and results` |
 | 4 | Dependências e integrações de sistema e rede, uma ferramenta por incremento. Testar ausência, consentimento, recusa e falha de instalação simulada. Demonstrar interpretação conservadora e apontar limitações de systemd e firewall no Docker. | `feat: integrate host and network checks` |
 | 5 | ClamAV e assinaturas. Demonstrar fila limitada, exclusões, permissões, daemon próprio e preexistente, limpeza e atualização simulada. Complementar com integração real isolada quando possível. | `feat: add controlled clamav scanning` |
 | 6 | Interface, perfis integrados, instalação e documentação final. Demonstrar uma execução completa em cenário controlado, revisão de logs e suíte aprovada. Preparar empacotamento sem publicar. | `docs: document verified usage and installation` |
 
 Cada fase pode gerar vários commits focados, com documentação acompanhando o código. Antes de cada commit, revisar `git status` e o diff, incluir apenas arquivos da entrega e preservar alterações preexistentes do usuário. Commits são feitos no repositório local pelo agente, fora do container de testes, que não recebe `.git`.
+
+O executor implementado atualmente mantém stdout e stderr completos em memória. Antes de integrar ferramentas com saída potencialmente extensa, a fase de relatórios deverá substituir ou complementar esse armazenamento por gravação incremental, preservando os dados sem crescimento de memória proporcional à duração da auditoria.
 
 ## Referências oficiais
 
