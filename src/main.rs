@@ -1,6 +1,7 @@
 mod app;
 mod cli;
 mod config;
+mod dependencies;
 
 use std::process::ExitCode;
 

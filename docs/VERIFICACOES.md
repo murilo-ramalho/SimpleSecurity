@@ -1,6 +1,6 @@
 # Verificações e interpretação
 
-Este guia descreve o comportamento **planejado**. As integrações ainda não foram implementadas; comandos, dependências e privilégios efetivos devem ser validados nas versões suportadas antes de serem documentados como disponíveis.
+Este guia separa comportamento implementado do planejado. `security --doctor` implementa a busca local de executáveis selecionados no `PATH` e mostra nomes de pacotes Arch conhecidos. As auditorias, verificações de permissões, instalação interativa e comandos de cada ferramenta ainda não foram implementados.
 
 ## Princípios
 
@@ -28,6 +28,8 @@ Detecções, avisos e erros têm significados diferentes. Saída de uma ferramen
 
 A configuração TOML usa `$XDG_CONFIG_HOME/simplesecurity/config.toml`, com fallback para `~/.config/simplesecurity/config.toml`. `--config-init` cria um exemplo sem sobrescrever, `--config-show` mostra os valores e `--config-check` valida. A configuração padrão funciona sem arquivo e contém opções das ferramentas, threads e caminhos do ClamAV, exclusões e janela do Journalctl. Argumentos CLI prevalecem sobre valores do usuário, que prevalecem sobre padrões. TOML inválido, chaves desconhecidas e valores numéricos zero são rejeitados. A prévia `--plan` não executa as ferramentas.
 
+`security --doctor` respeita a seleção por `--tool`, os aplicativos habilitados na configuração e o perfil (`--network` ou `--full`). Ele procura os executáveis correspondentes no `PATH`, exige permissão de execução em Linux e informa o caminho encontrado. Para ausências, mostra o pacote Arch associado e um comando manual sugerido. O comando é somente diagnóstico: não testa permissões de auditoria, estado de serviços nem instala pacotes. A oferta de instalação com consentimento será implementada junto à execução das auditorias.
+
 ## Escopo da varredura
 
 O perfil padrão deverá usar uma lista explícita de diretórios do sistema, como `/etc`, `/usr`, `/boot` e partes a definir de `/var`. Arquivos pessoais, discos adicionais, sistemas virtuais e caches desnecessários deverão ser excluídos. A implementação deve considerar montagens e links simbólicos e informar exclusões e erros de leitura.
@@ -48,11 +50,15 @@ O modelo de relatório registra escopo, resultados, stdout/stderr, falhas e limi
 
 ## Fontes para implementação
 
+- [Manual do UFW no Arch](https://man.archlinux.org/man/ufw.8.en)
+- [Manual do Pacman no Arch](https://man.archlinux.org/man/pacman.8.en)
+- [Pacotes oficiais do Arch: Pacman](https://archlinux.org/packages/core/x86_64/pacman/), [ClamAV](https://archlinux.org/packages/extra/x86_64/clamav/), [Rkhunter](https://archlinux.org/packages/extra/any/rkhunter/), [Lynis](https://archlinux.org/packages/extra/any/lynis/), [UFW](https://archlinux.org/packages/extra/any/ufw/), [OpenSnitch](https://archlinux.org/packages/extra/x86_64/opensnitch/), [iproute2](https://archlinux.org/packages/core/x86_64/iproute2/) e [systemd](https://archlinux.org/packages/core/x86_64/systemd/)
+- [Manual do `ss(8)`](https://man7.org/linux/man-pages/man8/ss.8.html)
+- [Documentação do `systemctl`](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html), [`loginctl`](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) e [`journalctl`](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)
 - [Manual do Rkhunter](https://man.archlinux.org/man/rkhunter.8)
-- [Manual do Pacman](https://man.archlinux.org/man/pacman.8)
 - [Documentação do Lynis](https://cisofy.com/documentation/lynis/)
-- [Documentação do OpenSnitch](https://github.com/evilsocket/opensnitch/wiki)
+- [Documentação oficial do OpenSnitch](https://github.com/evilsocket/opensnitch/wiki)
 
-Os manuais oficiais de cada ferramenta e as diferenças de versão devem ser consultados antes de implementar seus comandos.
+Os comandos devem ser validados em manuais oficiais para as versões suportadas antes de implementar as auditorias. O catálogo do `--doctor` consulta executáveis como `freshclam`, `clamd` e `clamdscan` do pacote `clamav`, `opensnitchd` do pacote `opensnitch`, `ss` do pacote `iproute2` e `systemctl`, `loginctl` e `journalctl` do pacote `systemd`. O pacote Arch e o manual confirmam a disponibilidade dos binários; não garantem que serviços estejam ativos.
 
 Consulte as [decisões para a primeira versão](DECISOES.md) para os perfis, configuração, dependências, concorrência, relatórios e distribuição definidos. Esse documento prevalece sobre pontos anteriormente apresentados como pendentes ou exemplos neste arquivo.

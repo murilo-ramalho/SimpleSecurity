@@ -2,7 +2,7 @@
 
 O SimpleSecurity é um projeto de CLI em Rust para reunir verificações de segurança existentes no Linux em um único comando. O foco inicial é o Arch Linux. Ele foi concebido para executar as ferramentas sequencialmente, apresentar seus resultados e salvar um relatório local.
 
-**Estado: implementação inicial.** O binário `security` oferece ajuda, configuração TOML, prévia do plano e consulta ao último relatório com `--report`. O código inclui executor sequencial e armazenamento de relatórios incrementais. Os comandos de auditoria ainda não estão ligados a esses componentes; por isso, o uso normal ainda não cria relatórios de auditoria.
+**Estado: implementação inicial.** O binário `security` oferece ajuda, configuração TOML, prévia do plano, consulta ao último relatório com `--report` e diagnóstico local de executáveis com `--doctor`. O código inclui executor sequencial e armazenamento de relatórios incrementais. Os comandos de auditoria ainda não estão ligados a esses componentes; por isso, o uso normal ainda não cria relatórios de auditoria.
 
 O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a investigar problemas, mas não comprovam que um sistema esteja seguro ou comprometido.
 
@@ -33,6 +33,8 @@ Estão previstos Linux, um binário compilado em Rust e as ferramentas externas 
 | `security --network` | Perfil planejado de verificações de rede e serviços ativos. A execução ainda não está implementada. |
 | `security --threads 10` | Solicitar paralelismo para o ClamAV, sujeito à capacidade efetiva disponível. |
 | `security --tool clamav --tool lynis` | Selecionar ferramentas. |
+| `security --doctor` | Verificar executáveis das ferramentas habilitadas e mostrar pacotes Arch conhecidos. É somente leitura. |
+| `security --doctor --network` | Verificar apenas dependências do perfil de rede. |
 | `security --path /caminho` | Selecionar diretórios para o ClamAV. |
 | `security --report` | Consultar o relatório mais recente. A leitura está implementada; comandos de auditoria ainda não geram relatórios pelo CLI. |
 | `security --help` | Consultar opções e exemplos. |
@@ -43,11 +45,12 @@ A configuração deverá documentar valores padrão, validação e precedência,
 security --config-init
 security --config-show
 security --config-check
+security --doctor --network
 security --network --plan
 security --tool clamav --threads 8 --path /tmp/teste --plan
 ```
 
-As opções de auditoria ainda não executam verificações. `--plan` mostra somente a seleção efetiva. `--full` poderá incluir arquivos pessoais e outros sistemas de arquivos acessíveis; o escopo efetivo deverá ser mostrado antes da execução. `--report` é uma ação isolada e não pode ser combinada com opções de auditoria ou configuração.
+As opções de auditoria ainda não executam verificações. `--doctor` apenas procura executáveis no `PATH` e apresenta o pacote Arch associado; não verifica permissões necessárias para auditorias, estado de serviços nem instala pacotes. `--plan` mostra somente a seleção efetiva. `--full` poderá incluir arquivos pessoais e outros sistemas de arquivos acessíveis; o escopo efetivo deverá ser mostrado antes da execução. `--report` é uma ação isolada e não pode ser combinada com opções de auditoria ou configuração.
 
 ## Resultados e privacidade
 

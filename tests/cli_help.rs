@@ -12,6 +12,7 @@ fn help_flag_prints_usage_and_succeeds() {
     let stdout = String::from_utf8(output.stdout).expect("help is UTF-8");
     assert!(stdout.contains("Usage: security"));
     assert!(stdout.contains("--help"));
+    assert!(stdout.contains("--doctor"));
 }
 
 #[test]

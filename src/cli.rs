@@ -72,21 +72,26 @@ pub struct Cli {
     paths: Vec<PathBuf>,
     #[arg(long, value_name = "FILE")]
     config: Option<PathBuf>,
-    #[arg(long, conflicts_with_all = ["config_show", "config_check", "plan", "full", "network", "threads", "tools", "paths", "non_interactive"])]
+    #[arg(long, conflicts_with_all = ["config_show", "config_check", "plan", "doctor", "full", "network", "threads", "tools", "paths", "non_interactive"])]
     config_init: bool,
-    #[arg(long, conflicts_with_all = ["config_init", "config_check", "plan", "full", "network", "threads", "tools", "paths", "non_interactive"])]
+    #[arg(long, conflicts_with_all = ["config_init", "config_check", "plan", "doctor", "full", "network", "threads", "tools", "paths", "non_interactive"])]
     config_show: bool,
-    #[arg(long, conflicts_with_all = ["config_init", "config_show", "plan", "full", "network", "threads", "tools", "paths", "non_interactive"])]
+    #[arg(long, conflicts_with_all = ["config_init", "config_show", "plan", "doctor", "full", "network", "threads", "tools", "paths", "non_interactive"])]
     config_check: bool,
     #[arg(long)]
     plan: bool,
+    #[arg(
+        long,
+        conflicts_with_all = ["config_init", "config_show", "config_check", "plan", "threads", "paths", "report"]
+    )]
+    doctor: bool,
     #[arg(long)]
     non_interactive: bool,
     #[arg(
         long,
         conflicts_with_all = [
             "config", "config_init", "config_show", "config_check", "full", "network",
-            "threads", "tools", "paths", "plan", "non_interactive"
+            "threads", "tools", "paths", "plan", "doctor", "non_interactive"
         ]
     )]
     report: bool,
@@ -164,6 +169,11 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     } else {
         config.general.profile
     };
+    if cli.doctor {
+        let tools = app::selected_tools(&config, profile, &cli.tools);
+        print!("{}", crate::dependencies::render(&tools));
+        return Ok(());
+    }
     if cli.plan {
         app::print_plan(&config, profile, &cli.tools);
         return Ok(());

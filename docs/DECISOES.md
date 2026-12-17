@@ -14,7 +14,7 @@ Usar os repositórios oficiais do Arch, sem integração com AUR inicialmente. M
 
 Detectar ausências antes da auditoria e apresentar uma oferta agrupada, permitindo selecionar pacotes. Mostrar origem, comando e privilégios, com resposta padrão negativa. Usar instalação explícita com `pacman -S --needed`, sem habilitar serviços ou alterar configurações após instalar. Recusa ou falha permite continuar etapas independentes e torna a cobertura parcial explícita. Nunca atualizar apenas as bases com `pacman -Sy`.
 
-`security --doctor` consulta dependências e permissões. `--non-interactive` desativa perguntas e instalações, usando somente privilégios já disponíveis sem interação.
+`security --doctor` é somente leitura e procura executáveis no `PATH`, exibindo o caminho ou o pacote Arch associado. Ainda não verifica permissões de auditoria, serviços ou pacotes instalados. Quando a execução das auditorias for integrada, uma dependência ausente deverá gerar oferta explícita de instalação com resposta padrão negativa. `--non-interactive` desativa perguntas e instalações, usando somente privilégios já disponíveis sem interação.
 
 ## Configuração
 
@@ -73,6 +73,11 @@ Planejar interface em português e inglês com detecção do idioma do sistema e
 ## Referências
 
 - [Pacotes oficiais do Arch](https://archlinux.org/packages/)
+- [Manual do UFW no Arch](https://man.archlinux.org/man/ufw.8.en)
+- [Manual do Pacman no Arch](https://man.archlinux.org/man/pacman.8.en)
+- [Manual do `ss(8)`](https://man7.org/linux/man-pages/man8/ss.8.html)
+- [Documentação do systemd: systemctl](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html), [loginctl](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) e [journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)
+- [OpenSnitch: manual de serviço](https://github.com/evilsocket/opensnitch/wiki/FAQs)
 - [Varredura ClamAV](https://docs.clamav.net/manual/Usage/Scanning.html)
 - [Protocolo clamd](https://docs.clamav.net/manual/Usage/ClamdProtocol.html)
 - [Assinaturas ClamAV](https://docs.clamav.net/manual/Usage/SignatureManagement.html)
