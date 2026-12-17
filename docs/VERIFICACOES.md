@@ -1,10 +1,10 @@
 # Verificações e interpretação
 
-Este guia separa comportamento implementado do planejado. `security --doctor` implementa a busca local de executáveis selecionados no `PATH` e mostra nomes de pacotes Arch conhecidos. As auditorias, verificações de permissões, instalação interativa e comandos de cada ferramenta ainda não foram implementados.
+Este guia separa comportamento implementado do planejado. `security --doctor` implementa a busca local de executáveis selecionados no `PATH` e mostra nomes de pacotes Arch conhecidos. A primeira auditoria, `security --tool ufw`, consulta o estado do UFW e salva relatório. As outras ferramentas e verificações de permissões seguem pendentes.
 
 ## Princípios
 
-As ferramentas deverão ser executadas sequencialmente. O ClamAV poderá usar processamento paralelo internamente. A aplicação deverá detectar ferramenta ausente e oferecer sua instalação quando houver método suportado, mostrando pacote, comando e privilégios. A instalação exige consentimento explícito; se recusada ou indisponível, ou em modo não interativo, a etapa será registrada e outras verificações independentes poderão continuar. A aplicação também deverá registrar acesso negado, falha e cobertura parcial. Apenas subprocessos que precisem de privilégios deverão solicitá-los.
+As ferramentas deverão ser executadas sequencialmente. O ClamAV poderá usar processamento paralelo internamente. A aplicação deverá detectar ferramenta ausente e oferecer sua instalação quando houver método suportado, mostrando pacote, comando e privilégios. A instalação exige consentimento explícito; se recusada ou indisponível, ou em modo não interativo, a etapa será registrada e outras verificações independentes poderão continuar. A auditoria do UFW já segue esse fluxo para o pacote `ufw`. A aplicação também deverá registrar acesso negado, falha e cobertura parcial. Apenas subprocessos que precisem de privilégios deverão solicitá-los.
 
 Detecções, avisos e erros têm significados diferentes. Saída de uma ferramenta é evidência para investigação, não diagnóstico automático de invasão. Uma etapa sem acesso a todos os dados necessários não deve ser apresentada como aprovada.
 
@@ -17,7 +17,7 @@ Detecções, avisos e erros têm significados diferentes. Saída de uma ferramen
 | Rkhunter | Procurar indícios de rootkits, backdoors e alterações suspeitas. | Pode precisar de privilégios para cobertura adequada. Avisos e códigos diferentes de zero não significam automaticamente comprometimento. |
 | Lynis | Auditar configurações e apresentar avisos e sugestões. | Algumas verificações precisam de privilégios; sugestões dependem do contexto do sistema. |
 | Pacman | Verificar arquivos pertencentes aos pacotes instalados, incluindo propriedades disponíveis. | Alterações e ausências podem ser legítimas; a verificação não prova integridade completa. |
-| UFW | Consultar o estado do UFW. | A consulta pode exigir privilégios. UFW inativo não demonstra ausência de outras regras de firewall. |
+| UFW | Implementado por `security --tool ufw` com `/usr/bin/ufw status verbose`; o resultado é salvo no relatório. Estado inativo gera aviso, nunca ameaça. | Executa o binário absoluto com privilégios, sem resolver ferramentas elevadas pelo `PATH`. Se o binário faltar, solicita confirmação antes de oferecer `/usr/bin/pacman -S --needed ufw`. A saída do Pacman também é transmitida ao terminal e gravada com duração, PID e código de saída. A consulta cobre regras gerenciadas pelo UFW e não revela toda configuração de firewall. `--non-interactive` registra instalação e consulta como ignoradas se o pacote faltar. |
 | OpenSnitch | Consultar o estado do serviço de firewall de saída instalado. | O nome do serviço depende do pacote. Serviço ativo não comprova cobertura ou eficácia das regras. |
 | SS | Registrar portas em escuta e conexões. | Informações de processos podem depender de privilégios. Uma porta aberta não é automaticamente uma ameaça. |
 | Systemctl | Listar serviços ativos. | A disponibilidade depende do systemd e das permissões. Serviço ativo não é automaticamente malicioso. |
@@ -28,7 +28,7 @@ Detecções, avisos e erros têm significados diferentes. Saída de uma ferramen
 
 A configuração TOML usa `$XDG_CONFIG_HOME/simplesecurity/config.toml`, com fallback para `~/.config/simplesecurity/config.toml`. `--config-init` cria um exemplo sem sobrescrever, `--config-show` mostra os valores e `--config-check` valida. A configuração padrão funciona sem arquivo e contém opções das ferramentas, threads e caminhos do ClamAV, exclusões e janela do Journalctl. Argumentos CLI prevalecem sobre valores do usuário, que prevalecem sobre padrões. TOML inválido, chaves desconhecidas e valores numéricos zero são rejeitados. A prévia `--plan` não executa as ferramentas.
 
-`security --doctor` respeita a seleção por `--tool`, os aplicativos habilitados na configuração e o perfil (`--network` ou `--full`). Ele procura os executáveis correspondentes no `PATH`, exige permissão de execução em Linux e informa o caminho encontrado. Para ausências, mostra o pacote Arch associado e um comando manual sugerido. O comando é somente diagnóstico: não testa permissões de auditoria, estado de serviços nem instala pacotes. A oferta de instalação com consentimento será implementada junto à execução das auditorias.
+`security --doctor` respeita a seleção por `--tool`, os aplicativos habilitados na configuração e o perfil (`--network` ou `--full`). Ele procura os executáveis correspondentes no `PATH`, exige permissão de execução em Linux e informa o caminho encontrado. Para ausências, mostra o pacote Arch associado e um comando manual sugerido. O comando é somente diagnóstico: não testa permissões de auditoria, estado de serviços nem instala pacotes. Na auditoria do UFW, a oferta de instalação usa resposta padrão negativa; em modo não interativo, não pergunta nem instala.
 
 ## Escopo da varredura
 
@@ -46,13 +46,14 @@ O cliente `clamdscan` não altera os limites de trabalhadores do daemon existent
 
 O acompanhamento local deverá registrar estado, duração, saída, erros e código de retorno de cada processo, quando disponíveis, sem enviar telemetria a terceiros. A barra geral deverá contar etapas encerradas em relação às selecionadas, incluindo falhas e etapas ignoradas. Isso não é uma medida do tempo restante. Cada etapa deverá informar duração; porcentagens individuais só serão exibidas quando existir uma medida confiável.
 
-O modelo de relatório registra escopo, resultados, stdout/stderr, falhas e limitações. As gravações usam manifestos JSON atualizados por etapa e artefatos binários, com permissões privadas. `security --report` consulta o último relatório; a CLI ainda não executa as auditorias que o produziriam. O conteúdo pode conter dados pessoais e de rede; revise antes de compartilhar. Para limites de gravação, consulte o [plano](PLANO.md).
+O modelo de relatório registra escopo, resultados, stdout/stderr, falhas e limitações. As gravações usam manifestos JSON atualizados por etapa e artefatos binários, com permissões privadas. `security --tool ufw` gera um relatório e `security --report` consulta o último. O conteúdo pode conter dados pessoais e de rede; revise antes de compartilhar. Para limites de gravação, consulte o [plano](PLANO.md).
 
 ## Fontes para implementação
 
 - [Manual do UFW no Arch](https://man.archlinux.org/man/ufw.8.en)
 - [Manual do Pacman no Arch](https://man.archlinux.org/man/pacman.8.en)
 - [Pacotes oficiais do Arch: Pacman](https://archlinux.org/packages/core/x86_64/pacman/), [ClamAV](https://archlinux.org/packages/extra/x86_64/clamav/), [Rkhunter](https://archlinux.org/packages/extra/any/rkhunter/), [Lynis](https://archlinux.org/packages/extra/any/lynis/), [UFW](https://archlinux.org/packages/extra/any/ufw/), [OpenSnitch](https://archlinux.org/packages/extra/x86_64/opensnitch/), [iproute2](https://archlinux.org/packages/core/x86_64/iproute2/) e [systemd](https://archlinux.org/packages/core/x86_64/systemd/)
+- [Lista de arquivos do pacote Arch UFW](https://archlinux.org/packages/extra/any/ufw/files/) (confirma `/usr/bin/ufw`)
 - [Manual do `ss(8)`](https://man7.org/linux/man-pages/man8/ss.8.html)
 - [Documentação do `systemctl`](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html), [`loginctl`](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) e [`journalctl`](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)
 - [Manual do Rkhunter](https://man.archlinux.org/man/rkhunter.8)

@@ -422,6 +422,31 @@ fn executes_checks_sequentially_and_persists_each_failure_and_output() {
 }
 
 #[test]
+fn executes_pending_checks_after_an_optional_install_check_is_skipped() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let mut report = store.create("network", vec![], ["install", "ufw"]).unwrap();
+    report
+        .skip_check("install", "package already installed")
+        .unwrap();
+
+    let results = report
+        .execute_sequence(
+            &Runner::default(),
+            &[shell_task("ufw", "printf 'Status: active\\n'")],
+            &CancellationToken::new(),
+            |_| vec![],
+        )
+        .unwrap();
+
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].status, TaskStatus::Completed);
+    assert_eq!(report.report().checks[0].status, CheckStatus::Skipped);
+    assert_eq!(report.report().checks[1].status, CheckStatus::Completed);
+    assert_eq!(report.report().status, AuditStatus::Completed);
+}
+
+#[test]
 fn execution_cancellation_saves_the_current_and_pending_checks_as_interrupted() {
     let temp = TestDir::new();
     let store = store(&temp);

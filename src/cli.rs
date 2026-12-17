@@ -1,5 +1,5 @@
 use clap::{ArgGroup, Parser, ValueEnum};
-use std::{ffi::OsString, num::NonZeroUsize, path::PathBuf};
+use std::{ffi::OsString, num::NonZeroUsize, path::PathBuf, process::ExitCode};
 
 use crate::{
     app,
@@ -97,7 +97,7 @@ pub struct Cli {
     report: bool,
 }
 
-pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
+pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String> {
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
         Err(error)
@@ -107,7 +107,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
             ) =>
         {
             print!("{error}");
-            return Ok(());
+            return Ok(ExitCode::SUCCESS);
         }
         Err(error) => return Err(error.to_string()),
     };
@@ -116,7 +116,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
         if cli.config_init {
             config::Config::init(&path)?;
             println!("Created configuration at {}", path.display());
-            return Ok(());
+            return Ok(ExitCode::SUCCESS);
         }
         let config = Config::load(&path)?;
         if cli.config_show {
@@ -124,7 +124,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
         } else {
             println!("Configuration is valid: {}", path.display());
         }
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     if cli.report {
@@ -133,7 +133,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
             Some(report) => print!("{report}"),
             None => println!("No reports found."),
         }
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     let path = cli.config.unwrap_or_else(config::default_path);
@@ -172,16 +172,18 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     if cli.doctor {
         let tools = app::selected_tools(&config, profile, &cli.tools);
         print!("{}", crate::dependencies::render(&tools));
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
     if cli.plan {
         app::print_plan(&config, profile, &cli.tools);
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
+    let configured_tools = app::selected_tools(&config, profile, &[]);
     if cli.tools.is_empty()
         && !has_selected_paths
         && cli.threads.is_none()
         && profile == Profile::Default
+        && configured_tools.iter().any(|tool| *tool != Tool::Ufw)
     {
         print!("{}", Cli::command().render_help());
         eprintln!("Audit execution is not implemented yet.");
@@ -189,7 +191,25 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
             "audit execution is not implemented yet; use --plan to preview the selection".into(),
         );
     }
-    Err("audit execution is not implemented yet; use --plan to preview the selection".into())
+    let tools = app::selected_tools(&config, profile, &cli.tools);
+    if tools.is_empty() {
+        return Err("no audit tools are enabled or selected".into());
+    }
+    let unsupported = tools
+        .iter()
+        .filter(|tool| **tool != Tool::Ufw)
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    if !unsupported.is_empty() {
+        return Err(format!(
+            "selected checks are not implemented yet: {}; run security --tool ufw for the available audit",
+            unsupported.join(", ")
+        ));
+    }
+    if cli.threads.is_some() || has_selected_paths {
+        return Err("--threads and --path currently apply only to the ClamAV check".into());
+    }
+    app::run_ufw_audit(&config, profile)
 }
 
 use clap::CommandFactory;

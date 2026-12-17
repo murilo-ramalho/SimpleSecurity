@@ -2,7 +2,7 @@
 
 O SimpleSecurity é um projeto de CLI em Rust para reunir verificações de segurança existentes no Linux em um único comando. O foco inicial é o Arch Linux. Ele foi concebido para executar as ferramentas sequencialmente, apresentar seus resultados e salvar um relatório local.
 
-**Estado: implementação inicial.** O binário `security` oferece ajuda, configuração TOML, prévia do plano, consulta ao último relatório com `--report` e diagnóstico local de executáveis com `--doctor`. O código inclui executor sequencial e armazenamento de relatórios incrementais. Os comandos de auditoria ainda não estão ligados a esses componentes; por isso, o uso normal ainda não cria relatórios de auditoria.
+**Estado: implementação inicial.** O binário `security` oferece ajuda, configuração TOML, prévia do plano, consulta ao último relatório com `--report`, diagnóstico de dependências com `--doctor` e uma auditoria do estado do UFW. As demais ferramentas ainda não estão integradas; seleções que misturam verificações prontas e pendentes são recusadas para não apresentar cobertura parcial como completa.
 
 O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a investigar problemas, mas não comprovam que um sistema esteja seguro ou comprometido.
 
@@ -33,6 +33,7 @@ Estão previstos Linux, um binário compilado em Rust e as ferramentas externas 
 | `security --network` | Perfil planejado de verificações de rede e serviços ativos. A execução ainda não está implementada. |
 | `security --threads 10` | Solicitar paralelismo para o ClamAV, sujeito à capacidade efetiva disponível. |
 | `security --tool clamav --tool lynis` | Selecionar ferramentas. |
+| `security --tool ufw` | Consultar o estado e as regras gerenciadas pelo UFW; gera relatório. |
 | `security --doctor` | Verificar executáveis das ferramentas habilitadas e mostrar pacotes Arch conhecidos. É somente leitura. |
 | `security --doctor --network` | Verificar apenas dependências do perfil de rede. |
 | `security --path /caminho` | Selecionar diretórios para o ClamAV. |
@@ -50,7 +51,9 @@ security --network --plan
 security --tool clamav --threads 8 --path /tmp/teste --plan
 ```
 
-As opções de auditoria ainda não executam verificações. `--doctor` apenas procura executáveis no `PATH` e apresenta o pacote Arch associado; não verifica permissões necessárias para auditorias, estado de serviços nem instala pacotes. `--plan` mostra somente a seleção efetiva. `--full` poderá incluir arquivos pessoais e outros sistemas de arquivos acessíveis; o escopo efetivo deverá ser mostrado antes da execução. `--report` é uma ação isolada e não pode ser combinada com opções de auditoria ou configuração.
+`security --tool ufw` executa `/usr/bin/ufw status verbose` no subprocesso com privilégios e salva o resultado em relatório local. O caminho absoluto evita executar um binário que apenas tenha sido colocado antes no `PATH`. Se o UFW estiver ausente, oferece instalar o pacote `ufw` quando houver terminal interativo; a resposta padrão é não. A instalação usa `/usr/bin/pacman -S --needed` e preserva a confirmação do próprio Pacman. A saída da instalação é transmitida ao terminal e salva no relatório junto com estado, duração, PID e código de saída. `--non-interactive` não instala e registra as etapas de instalação e verificação como ignoradas. O estado inativo é um aviso, não uma ameaça; o relatório do UFW cobre somente regras gerenciadas pelo próprio UFW.
+
+As demais auditorias ainda não executam verificações. `--doctor` apenas procura executáveis no `PATH` e apresenta o pacote Arch associado; não verifica permissões necessárias para auditorias, estado de serviços nem instala pacotes. `--plan` mostra somente a seleção efetiva. `--network` e `--full` ainda incluem ferramentas pendentes e não podem ser executados como auditorias parciais. `--report` é uma ação isolada e não pode ser combinada com opções de auditoria ou configuração.
 
 ## Resultados e privacidade
 

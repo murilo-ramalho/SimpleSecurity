@@ -12,7 +12,7 @@ O ClamAV verifica `/etc`, `/usr`, `/boot`, `/opt` e `/var/lib/pacman/local` por 
 
 Usar os repositórios oficiais do Arch, sem integração com AUR inicialmente. Mapear ClamAV, FreshClam e sigtool para `clamav`, Rkhunter para `rkhunter`, Lynis para `lynis`, UFW para `ufw`, OpenSnitch para `opensnitch`, SS para `iproute2`, utilitários systemd para `systemd` e Pacman para `pacman`.
 
-Detectar ausências antes da auditoria e apresentar uma oferta agrupada, permitindo selecionar pacotes. Mostrar origem, comando e privilégios, com resposta padrão negativa. Usar instalação explícita com `pacman -S --needed`, sem habilitar serviços ou alterar configurações após instalar. Recusa ou falha permite continuar etapas independentes e torna a cobertura parcial explícita. Nunca atualizar apenas as bases com `pacman -Sy`.
+Detectar ausências antes da auditoria e apresentar uma oferta agrupada, permitindo selecionar pacotes. Mostrar origem, comando e privilégios, com resposta padrão negativa. A primeira implementação faz isso para UFW, usa os caminhos absolutos `/usr/bin/ufw` e `/usr/bin/pacman`, executa `pacman -S --needed ufw` sem `-Sy` ou `--noconfirm`, e mantém a confirmação do Pacman após a confirmação inicial. A saída do processo de instalação é transmitida ao terminal e armazenada no relatório com estado, duração, PID e código de saída. Não habilita serviços nem altera configurações após instalar. Recusa ou falha registra a verificação como ignorada e torna a cobertura parcial explícita.
 
 `security --doctor` é somente leitura e procura executáveis no `PATH`, exibindo o caminho ou o pacote Arch associado. Ainda não verifica permissões de auditoria, serviços ou pacotes instalados. Quando a execução das auditorias for integrada, uma dependência ausente deverá gerar oferta explícita de instalação com resposta padrão negativa. `--non-interactive` desativa perguntas e instalações, usando somente privilégios já disponíveis sem interação.
 
@@ -74,6 +74,7 @@ Planejar interface em português e inglês com detecção do idioma do sistema e
 
 - [Pacotes oficiais do Arch](https://archlinux.org/packages/)
 - [Manual do UFW no Arch](https://man.archlinux.org/man/ufw.8.en)
+- [UFW no ArchWiki: consulta de estado e limites do relatório](https://wiki.archlinux.org/title/Ufw)
 - [Manual do Pacman no Arch](https://man.archlinux.org/man/pacman.8.en)
 - [Manual do `ss(8)`](https://man7.org/linux/man-pages/man8/ss.8.html)
 - [Documentação do systemd: systemctl](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html), [loginctl](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) e [journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)

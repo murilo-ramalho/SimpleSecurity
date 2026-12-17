@@ -186,6 +186,22 @@ fn command_arguments_are_passed_as_distinct_argv_entries() {
 }
 
 #[test]
+fn interactive_task_is_still_tracked_and_captures_streamed_output() {
+    let runner = Runner::new("/usr/bin/sudo");
+    let task = shell(
+        "interactive",
+        "printf 'visible output\\n'; printf 'visible error\\n' >&2",
+    )
+    .interactive_io();
+    let result = runner.run_one(&task, &CancellationToken::new());
+
+    assert_eq!(result.status, TaskStatus::Completed);
+    assert_eq!(result.exit_code, Some(0));
+    assert_eq!(result.stdout, b"visible output\n");
+    assert_eq!(result.stderr, b"visible error\n");
+}
+
+#[test]
 fn observer_receives_start_and_finish_events_in_execution_order() {
     let tasks = [shell("one", "sleep 0.05"), shell("two", "exit 0")];
     let mut events = Vec::new();

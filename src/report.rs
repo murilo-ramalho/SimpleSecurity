@@ -358,6 +358,7 @@ impl ReportWriter {
             .report
             .checks
             .iter()
+            .filter(|check| check.status == CheckStatus::Pending)
             .map(|check| check.name.as_str())
             .collect::<Vec<_>>();
         let actual = commands

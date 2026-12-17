@@ -1,6 +1,6 @@
 use std::{
     ffi::{OsStr, OsString},
-    io::{self, Read},
+    io::{self, Read, Write},
     path::PathBuf,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
@@ -24,6 +24,7 @@ pub struct CommandSpec {
     pub args: Vec<OsString>,
     pub timeout: Option<Duration>,
     pub privilege: Privilege,
+    pub interactive_io: bool,
 }
 
 impl CommandSpec {
@@ -34,6 +35,7 @@ impl CommandSpec {
             args: Vec::new(),
             timeout: None,
             privilege: Privilege::None,
+            interactive_io: false,
         }
     }
 
@@ -54,6 +56,11 @@ impl CommandSpec {
 
     pub fn privileged(mut self, privilege: Privilege) -> Self {
         self.privilege = privilege;
+        self
+    }
+
+    pub fn interactive_io(mut self) -> Self {
+        self.interactive_io = true;
         self
     }
 }
@@ -271,11 +278,8 @@ impl Runner {
                 command
             }
         };
-        command
-            .args(&task.args)
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        command.args(&task.args).stdin(Stdio::inherit());
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
         configure_process_group(&mut command);
 
         let mut child = match command.spawn() {
@@ -305,8 +309,8 @@ impl Runner {
             pid,
             started_at: started,
         });
-        let stdout_reader = read_stream(child.stdout.take());
-        let stderr_reader = read_stream(child.stderr.take());
+        let stdout_reader = read_stream(child.stdout.take(), task.interactive_io, false);
+        let stderr_reader = read_stream(child.stderr.take(), task.interactive_io, true);
         let mut status = TaskStatus::Completed;
         let mut error = None;
         let exit_status = loop {
@@ -384,11 +388,31 @@ impl Runner {
 
 fn read_stream<R: Read + Send + 'static>(
     stream: Option<R>,
+    forward_to_terminal: bool,
+    stderr: bool,
 ) -> thread::JoinHandle<io::Result<Vec<u8>>> {
     thread::spawn(move || {
         let mut bytes = Vec::new();
         if let Some(mut stream) = stream {
-            stream.read_to_end(&mut bytes)?;
+            let mut buffer = [0u8; 8192];
+            loop {
+                let length = stream.read(&mut buffer)?;
+                if length == 0 {
+                    break;
+                }
+                bytes.extend_from_slice(&buffer[..length]);
+                if forward_to_terminal {
+                    if stderr {
+                        let mut output = io::stderr().lock();
+                        let _ = output.write_all(&buffer[..length]);
+                        let _ = output.flush();
+                    } else {
+                        let mut output = io::stdout().lock();
+                        let _ = output.write_all(&buffer[..length]);
+                        let _ = output.flush();
+                    }
+                }
+            }
         }
         Ok(bytes)
     })

@@ -141,7 +141,7 @@ fn render_with_path(selected: &[Tool], path: &OsStr) -> String {
     output
 }
 
-fn find_executable(name: &str, path: &OsStr) -> Option<PathBuf> {
+pub fn find_executable(name: &str, path: &OsStr) -> Option<PathBuf> {
     env::split_paths(path)
         .map(|directory| directory.join(name))
         .find(|candidate| is_executable(candidate))
