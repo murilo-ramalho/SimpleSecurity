@@ -1,0 +1,25 @@
+# Rust build output; Cargo.lock must be committed for this application.
+/target/
+/dist/
+/coverage/
+*.profraw
+*.profdata
+
+# Local execution data and evidence.
+/artifacts/
+/reports/
+/.cache/
+/.cargo/
+/config.local.toml
+.env
+.env.*
+!.env.example
+*.log
+
+# Editors and OS files.
+/.idea/
+/.vscode/
+*.swp
+*.swo
+*~
+.DS_Store

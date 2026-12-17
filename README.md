@@ -58,3 +58,5 @@ Relatórios podem conter caminhos, usuários, serviços, conexões e registros d
 A licença MIT é pretendida; o arquivo de licença ainda precisa ser adicionado antes da publicação.
 
 Consulte as [decisões para a primeira versão](docs/DECISOES.md) para os perfis, configuração, dependências, concorrência, relatórios e distribuição definidos. Esse documento prevalece sobre pontos anteriormente apresentados como pendentes ou exemplos neste arquivo.
+
+Para preparar o desenvolvimento, consulte o [ambiente Docker descartável](docker/README.md) e o [registro de progresso](docs/PROGRESSO.md).
