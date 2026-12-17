@@ -30,5 +30,5 @@ docker run --rm --name "$container_name" --init \
   --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --pids-limit 256 \
   --cpus 2 --memory 2g --memory-swap 2g \
-  --tmpfs /tmp:rw,nosuid,nodev,size=1g,mode=1777 \
+  --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777 \
   "$image" "$action" "$@"
