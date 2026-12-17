@@ -2,7 +2,7 @@
 
 O SimpleSecurity é um projeto de CLI em Rust para reunir verificações de segurança existentes no Linux em um único comando. O foco inicial é o Arch Linux. Ele foi concebido para executar as ferramentas sequencialmente, apresentar seus resultados e salvar um relatório local.
 
-**Estado: implementação inicial.** O binário `security` oferece ajuda, validação de argumentos, perfis, configuração TOML e prévia do plano. O código também contém um executor sequencial de subprocessos com captura de saída, duração, timeout, cancelamento e solicitação de privilégio por subprocesso. Esse executor ainda não está ligado aos comandos de auditoria. Auditorias, relatórios e integrações ainda estão em desenvolvimento e não estão disponíveis para uso.
+**Estado: implementação inicial.** O binário `security` oferece ajuda, configuração TOML, prévia do plano e consulta ao último relatório com `--report`. O código inclui executor sequencial e armazenamento de relatórios incrementais. Os comandos de auditoria ainda não estão ligados a esses componentes; por isso, o uso normal ainda não cria relatórios de auditoria.
 
 O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a investigar problemas, mas não comprovam que um sistema esteja seguro ou comprometido.
 
@@ -16,7 +16,7 @@ O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a invest
 - Identificação de dependências ausentes, oferta explícita de instalação quando suportada e solicitação de privilégios apenas quando necessários.
 - Configuração padrão utilizável e acompanhamento local do estado, tempo e saída de cada processo.
 
-A aplicação não terá telemetria, execução automática, interface gráfica, banco de dados ou servidor. Não excluirá arquivos nem alterará automaticamente configurações de segurança. A atualização de assinaturas será uma operação explícita, pois acessa a rede e altera a base local. O executor atual mantém stdout e stderr em memória; a integração com relatórios deverá tratá-los incrementalmente antes de executar verificações que possam produzir saída extensa.
+A aplicação não terá telemetria, execução automática, interface gráfica, banco de dados ou servidor. Não excluirá arquivos nem alterará automaticamente configurações de segurança. A atualização de assinaturas será uma operação explícita, pois acessa a rede e altera a base local. O relatório grava snapshots JSON após mudanças de etapa e preserva stdout/stderr em artefatos binários privados. O executor ainda mantém a saída de cada subprocesso em memória até seu término; ferramentas com saída extensa exigirão captura direta para arquivo antes da integração.
 
 ## Requisitos e instalação
 
@@ -34,7 +34,7 @@ Estão previstos Linux, um binário compilado em Rust e as ferramentas externas 
 | `security --threads 10` | Solicitar paralelismo para o ClamAV, sujeito à capacidade efetiva disponível. |
 | `security --tool clamav --tool lynis` | Selecionar ferramentas. |
 | `security --path /caminho` | Selecionar diretórios para o ClamAV. |
-| `security --report` | Consultar o relatório mais recente. |
+| `security --report` | Consultar o relatório mais recente. A leitura está implementada; comandos de auditoria ainda não geram relatórios pelo CLI. |
 | `security --help` | Consultar opções e exemplos. |
 
 A configuração deverá documentar valores padrão, validação e precedência, sem sobrescrever arquivos de configuração dos aplicativos. As opções disponíveis dependerão do suporte verificado em cada ferramenta; parâmetros arbitrários ou perigosos não serão aceitos. A configuração TOML usa `$XDG_CONFIG_HOME/simplesecurity/config.toml`, com fallback para `~/.config/simplesecurity/config.toml`. Use `--config-init` para criar um exemplo, `--config-show` para consultar valores efetivos, `--config-check` para validar e `--config FILE` para selecionar outro arquivo. Argumentos CLI prevalecem sobre a configuração, que prevalece sobre os padrões. `--path` aceita diretórios existentes. `--threads` precisa ser maior que zero. Chaves desconhecidas são rejeitadas.
@@ -47,15 +47,15 @@ security --network --plan
 security --tool clamav --threads 8 --path /tmp/teste --plan
 ```
 
-As opções de auditoria ainda não executam verificações. `--plan` mostra somente a seleção efetiva. `--full` poderá incluir arquivos pessoais e outros sistemas de arquivos acessíveis; o escopo efetivo deverá ser mostrado antes da execução.
+As opções de auditoria ainda não executam verificações. `--plan` mostra somente a seleção efetiva. `--full` poderá incluir arquivos pessoais e outros sistemas de arquivos acessíveis; o escopo efetivo deverá ser mostrado antes da execução. `--report` é uma ação isolada e não pode ser combinada com opções de auditoria ou configuração.
 
 ## Resultados e privacidade
 
 O acompanhamento dos processos será local: estado, duração, saída, erros e código de retorno serão apresentados ou registrados conforme disponíveis. Nenhum dado de acompanhamento será enviado a terceiros.
 
-O resumo deverá distinguir detecções, avisos, erros, etapas concluídas, ignoradas e interrompidas. Uma porta aberta, um serviço ativo ou uma alteração em arquivo de pacote não comprova uma invasão. Arquivos inacessíveis e outras limitações devem ser informados.
+O modelo de relatório distingue detecções, avisos, erros, etapas concluídas, ignoradas e interrompidas. Uma porta aberta, um serviço ativo ou uma alteração em arquivo de pacote não comprova uma invasão. Arquivos inacessíveis e outras limitações devem ser informados.
 
-Relatórios podem conter caminhos, usuários, serviços, conexões e registros de autenticação. Eles deverão ser armazenados localmente em diretório privado; revise-os antes de compartilhar. A persistência incremental deverá preservar resultados parciais em interrupções tratáveis, mas não pode garantir gravação completa em falta de energia, `SIGKILL` ou falha de disco.
+Relatórios ficam em `$XDG_STATE_HOME/simplesecurity/reports/` ou, sem `XDG_STATE_HOME`, em `~/.local/state/simplesecurity/reports/`. Os diretórios são privados (`0700` no Linux); manifestos JSON e artefatos de saída usam permissão `0600`. O manifesto é substituído atomicamente após cada atualização e stdout/stderr completos são mantidos em arquivos laterais. Relatórios podem conter caminhos, usuários, serviços, conexões e registros de autenticação; revise-os antes de compartilhar. `--report` mostra o último relatório e escapa caracteres de controle da saída externa. A gravação não pode garantir dados ainda em memória diante de falta de energia, `SIGKILL` ou falha de disco.
 
 ## Documentação
 

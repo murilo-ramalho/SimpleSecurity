@@ -42,13 +42,13 @@ Adotar aviso configurável após 48 horas. Oferecer atualização se a base esti
 
 ## Relatórios e acompanhamento
 
-Cada execução terá diretório privado com `report.json` estruturado e logs textuais das ferramentas. Gravar incrementalmente, marcar execução parcial e preservar resultados já coletados. Falhas de disco, energia e encerramento forçado limitam essa garantia.
+Cada execução terá diretório privado com `report.json` estruturado e arquivos laterais para stdout e stderr completos. O manifesto é atualizado atomicamente após o início e o término de cada etapa; saídas binárias são preservadas sem conversão no arquivo. Falhas de disco, energia, `SIGKILL` e saída ainda mantida em memória limitam essa garantia. Os caminhos são `$XDG_STATE_HOME/simplesecurity/reports/` ou `~/.local/state/simplesecurity/reports/`; diretórios usam `0700` e arquivos `0600` no Linux.
 
 Registrar estados, PID, início, término, duração, stdout, stderr, retorno e motivos de falha. CPU e memória podem ser amostradas quando mensuráveis, identificando limites de visibilidade e sem inventar dados. Todo acompanhamento fica local, sem transmissão externa.
 
 O Journalctl consulta 24 horas por padrão e sete dias no perfil completo, sujeito à retenção e permissões existentes. Os relatórios podem conter dados pessoais e exigem revisão antes de compartilhamento. Preservar histórico até remoção explícita.
 
-Oferecer `--report` para último relatório, `--reports` para histórico e `--report --json` para saída estruturada.
+`--report` exibe o relatório mais recente e está implementado. `--reports` para histórico e `--report --json` para saída estruturada permanecem planejados. O CLI ainda não executa auditorias nem cria relatórios pelo uso normal.
 
 | Código | Resultado |
 | --- | --- |
@@ -60,7 +60,7 @@ Oferecer `--report` para último relatório, `--reports` para histórico e `--re
 | 130 | Interrupção pelo usuário |
 | 143 | Encerramento por SIGTERM |
 
-Interrupções prevalecem. Fora delas, combinar detecção e incompletude conforme a tabela, e usar aviso somente quando nenhuma dessas condições existir. O relatório conserva todos os estados individuais. Detecção não equivale a confirmação de invasão.
+Interrupções prevalecem. Fora delas, uma ameaça com falhas ou cobertura parcial usa código 4; ameaça sem incompletude usa 3. Erro ou cobertura incompleta sem ameaça usa 2; avisos sem erro usam 1. O executor e o modelo de relatório implementam essa precedência, incluindo 130 para SIGINT e 143 para SIGTERM. O relatório conserva estados individuais. Detecção não equivale a confirmação de invasão.
 
 ## Distribuição e manutenção
 

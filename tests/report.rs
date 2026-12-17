@@ -1,0 +1,468 @@
+use simplesecurity::{
+    report::*,
+    runner::{CancellationToken, CommandSpec, Runner, TaskResult, TaskStatus},
+};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "simplesecurity-report-{}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn store(temp: &TestDir) -> ReportStore {
+    ReportStore::new(temp.path().join("state/simplesecurity/reports"))
+}
+
+fn task_result(name: &str, status: TaskStatus, stdout: &[u8], stderr: &[u8]) -> TaskResult {
+    TaskResult {
+        name: name.to_owned(),
+        status,
+        pid: Some(1234),
+        exit_code: Some(if status == TaskStatus::Completed {
+            0
+        } else {
+            1
+        }),
+        duration: Duration::from_millis(42),
+        stdout: stdout.to_vec(),
+        stderr: stderr.to_vec(),
+        error: None,
+    }
+}
+
+#[test]
+fn creates_private_report_and_persists_initial_pending_checks() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let report = store
+        .create("default", vec!["/etc".into()], ["clamav", "ss"])
+        .unwrap();
+
+    assert_eq!(report.report().status, AuditStatus::Running);
+    assert_eq!(report.report().checks.len(), 2);
+    assert!(
+        report
+            .report()
+            .checks
+            .iter()
+            .all(|check| check.status == CheckStatus::Pending)
+    );
+    assert_eq!(
+        fs::metadata(report.report_dir())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(report.report_path())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+
+    let persisted = store.latest().unwrap().unwrap();
+    assert_eq!(persisted.id, report.report().id);
+    assert_eq!(persisted.status, AuditStatus::Running);
+}
+
+#[test]
+fn stores_full_stdout_and_stderr_as_private_binary_artifacts() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let mut report = store.create("default", vec![], ["clamav"]).unwrap();
+    let stdout = b"scan output\0\xff";
+    let stderr = b"warning\n";
+
+    report.start_check("clamav", Some(1234)).unwrap();
+    report
+        .record_result(
+            &task_result("clamav", TaskStatus::Completed, stdout, stderr),
+            vec![],
+        )
+        .unwrap();
+
+    let record = &report.report().checks[0];
+    let stdout_path = report
+        .report_dir()
+        .join(record.stdout_file.as_ref().unwrap());
+    let stderr_path = report
+        .report_dir()
+        .join(record.stderr_file.as_ref().unwrap());
+    assert_eq!(fs::read(&stdout_path).unwrap(), stdout);
+    assert_eq!(fs::read(&stderr_path).unwrap(), stderr);
+    assert_eq!(
+        fs::metadata(stdout_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(stderr_path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        store.latest().unwrap().unwrap().checks[0].status,
+        CheckStatus::Completed
+    );
+}
+
+#[test]
+fn summary_distinguishes_threats_warnings_errors_and_completed_checks() {
+    let temp = TestDir::new();
+    let mut report = store(&temp)
+        .create("default", vec![], ["clamav", "rkhunter", "lynis", "ss"])
+        .unwrap();
+    for name in ["clamav", "rkhunter", "lynis", "ss"] {
+        report.start_check(name, Some(1234)).unwrap();
+    }
+    report
+        .record_result(
+            &task_result("clamav", TaskStatus::Completed, b"", b""),
+            vec![Finding::new(FindingSeverity::Threat, "signature match")],
+        )
+        .unwrap();
+    report
+        .record_result(
+            &task_result("rkhunter", TaskStatus::Completed, b"", b""),
+            vec![Finding::new(FindingSeverity::Warning, "review this result")],
+        )
+        .unwrap();
+    report
+        .record_result(
+            &task_result("lynis", TaskStatus::Failed, b"partial", b"exit 1"),
+            vec![Finding::new(
+                FindingSeverity::Error,
+                "command returned an error",
+            )],
+        )
+        .unwrap();
+    report
+        .record_result(&task_result("ss", TaskStatus::Completed, b"", b""), vec![])
+        .unwrap();
+
+    let summary = &report.report().summary;
+    assert_eq!(summary.threats, 1);
+    assert_eq!(summary.warnings, 1);
+    assert_eq!(summary.errors, 1);
+    assert_eq!(summary.completed, 3);
+    assert_eq!(report.report().exit_code(), 4);
+}
+
+#[test]
+fn exit_code_prioritizes_interruption_then_errors_then_findings() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+
+    let mut interrupted = store.create("default", vec![], ["clamav"]).unwrap();
+    interrupted.interrupt().unwrap();
+    assert_eq!(interrupted.report().exit_code(), 130);
+
+    let mut failed = store.create("default", vec![], ["lynis"]).unwrap();
+    failed.start_check("lynis", Some(1)).unwrap();
+    failed
+        .record_result(
+            &task_result("lynis", TaskStatus::Error, b"", b"missing executable"),
+            vec![],
+        )
+        .unwrap();
+    failed.complete().unwrap();
+    assert_eq!(failed.report().exit_code(), 2);
+
+    let mut finding = store.create("default", vec![], ["clamav"]).unwrap();
+    finding.start_check("clamav", Some(2)).unwrap();
+    finding
+        .record_result(
+            &task_result("clamav", TaskStatus::Completed, b"", b""),
+            vec![Finding::new(FindingSeverity::Threat, "detected")],
+        )
+        .unwrap();
+    finding.complete().unwrap();
+    assert_eq!(finding.report().exit_code(), 3);
+
+    let mut clean = store.create("default", vec![], ["ss"]).unwrap();
+    clean.start_check("ss", Some(3)).unwrap();
+    clean
+        .record_result(&task_result("ss", TaskStatus::Completed, b"", b""), vec![])
+        .unwrap();
+    clean.complete().unwrap();
+    assert_eq!(clean.report().exit_code(), 0);
+
+    let mut incomplete = store.create("default", vec![], ["clamav", "ss"]).unwrap();
+    incomplete.start_check("clamav", Some(4)).unwrap();
+    incomplete
+        .record_result(
+            &task_result("clamav", TaskStatus::Completed, b"", b""),
+            vec![Finding::new(FindingSeverity::Threat, "detected")],
+        )
+        .unwrap();
+    incomplete.skip_check("ss", "not available").unwrap();
+    incomplete.complete().unwrap();
+    assert_eq!(incomplete.report().exit_code(), 4);
+
+    let mut skipped = store.create("default", vec![], ["ss"]).unwrap();
+    skipped.skip_check("ss", "permission was declined").unwrap();
+    skipped.complete().unwrap();
+    assert_eq!(skipped.report().exit_code(), 2);
+
+    let mut term = store.create("default", vec![], ["ss"]).unwrap();
+    term.interrupt_with_signal(libc::SIGTERM).unwrap();
+    assert_eq!(term.report().exit_code(), 143);
+}
+
+#[test]
+fn interrupted_report_marks_running_and_pending_checks_and_survives_reload() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let mut report = store
+        .create("network", vec![], ["ss", "systemctl", "journalctl"])
+        .unwrap();
+    report.start_check("ss", Some(11)).unwrap();
+    report.start_check("systemctl", Some(12)).unwrap();
+    report
+        .record_result(
+            &task_result("ss", TaskStatus::Completed, b"listening", b""),
+            vec![],
+        )
+        .unwrap();
+    report.interrupt().unwrap();
+
+    let loaded = store.latest().unwrap().unwrap();
+    assert_eq!(loaded.status, AuditStatus::Interrupted);
+    assert_eq!(loaded.checks[0].status, CheckStatus::Completed);
+    assert_eq!(loaded.checks[1].status, CheckStatus::Interrupted);
+    assert_eq!(loaded.checks[2].status, CheckStatus::Interrupted);
+    assert_eq!(loaded.summary.completed, 1);
+    assert_eq!(loaded.summary.interrupted, 2);
+    assert_eq!(loaded.exit_code(), 130);
+}
+
+#[test]
+fn refuses_to_mark_a_report_complete_while_checks_are_pending() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let mut report = store.create("default", vec![], ["clamav"]).unwrap();
+
+    assert!(report.complete().unwrap_err().contains("pending"));
+    assert_eq!(
+        store.latest().unwrap().unwrap().status,
+        AuditStatus::Running
+    );
+}
+
+#[test]
+fn reads_latest_report_and_renders_output_without_terminal_control_sequences() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let mut first = store.create("default", vec![], ["ss"]).unwrap();
+    first.start_check("ss", Some(1)).unwrap();
+    first
+        .record_result(
+            &task_result("ss", TaskStatus::Completed, b"old", b""),
+            vec![],
+        )
+        .unwrap();
+    first.complete().unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+
+    let mut latest = store
+        .create("network", vec!["/proc".into()], ["ss"])
+        .unwrap();
+    latest.start_check("ss", Some(2)).unwrap();
+    latest
+        .record_result(
+            &task_result("ss", TaskStatus::Completed, b"new\x1b[31mred\x1b[0m", b""),
+            vec![Finding::new(FindingSeverity::Warning, "check manually")],
+        )
+        .unwrap();
+    latest.complete().unwrap();
+
+    assert_eq!(store.latest().unwrap().unwrap().id, latest.report().id);
+    let rendered = store.render_latest().unwrap().unwrap();
+    assert!(rendered.contains("Profile: network"));
+    assert!(rendered.contains("threats=0, warnings=1, errors=0, completed=1"));
+    assert!(rendered.contains("new\\x1b[31mred\\x1b[0m"));
+}
+
+#[test]
+fn errors_when_the_latest_manifest_is_corrupted() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let report = store.create("default", vec![], ["ss"]).unwrap();
+    fs::write(report.report_path(), b"not json").unwrap();
+
+    assert!(store.latest().unwrap_err().contains("cannot parse report"));
+}
+
+#[test]
+fn rejects_report_artifact_paths_that_escape_the_report_directory() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let mut report = store.create("default", vec![], ["ss"]).unwrap();
+    report.start_check("ss", Some(7)).unwrap();
+    report
+        .record_result(
+            &task_result("ss", TaskStatus::Completed, b"safe", b""),
+            vec![],
+        )
+        .unwrap();
+    report.complete().unwrap();
+
+    let manifest = report.report_path();
+    let contents = fs::read_to_string(&manifest).unwrap();
+    let artifact = report.report().checks[0].stdout_file.as_ref().unwrap();
+    fs::write(manifest, contents.replace(artifact, "../outside")).unwrap();
+    assert!(
+        store
+            .render_latest()
+            .unwrap_err()
+            .contains("invalid artifact path")
+    );
+}
+
+#[test]
+fn reports_without_threats_do_not_promote_generic_warnings_to_threats() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let mut report = store.create("default", vec![], ["rkhunter"]).unwrap();
+    report.start_check("rkhunter", Some(9)).unwrap();
+    report
+        .record_result(
+            &task_result("rkhunter", TaskStatus::Completed, b"", b""),
+            vec![Finding::new(
+                FindingSeverity::Warning,
+                "review recommendation",
+            )],
+        )
+        .unwrap();
+    report.complete().unwrap();
+
+    assert_eq!(report.report().summary.warnings, 1);
+    assert_eq!(report.report().summary.threats, 0);
+    assert_eq!(report.report().exit_code(), 1);
+}
+
+#[test]
+fn executes_checks_sequentially_and_persists_each_failure_and_output() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let mut report = store
+        .create("default", vec![], ["first", "failed", "last"])
+        .unwrap();
+    let commands = [
+        shell_task("first", "printf first"),
+        shell_task("failed", "printf partial; printf problem >&2; exit 7"),
+        shell_task("last", "printf last"),
+    ];
+
+    let results = report
+        .execute_sequence(
+            &Runner::default(),
+            &commands,
+            &CancellationToken::new(),
+            |_| vec![],
+        )
+        .unwrap();
+
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0].status, TaskStatus::Completed);
+    assert_eq!(results[1].status, TaskStatus::Failed);
+    assert_eq!(results[2].status, TaskStatus::Completed);
+    assert_eq!(report.report().status, AuditStatus::Completed);
+    assert_eq!(report.report().summary.completed, 2);
+    assert_eq!(report.report().summary.errors, 1);
+    let persisted = store.latest().unwrap().unwrap();
+    assert_eq!(persisted.checks[1].status, CheckStatus::Failed);
+    assert_eq!(
+        fs::read(
+            report
+                .report_dir()
+                .join(persisted.checks[1].stdout_file.as_ref().unwrap())
+        )
+        .unwrap(),
+        b"partial"
+    );
+    assert_eq!(
+        fs::read(
+            report
+                .report_dir()
+                .join(persisted.checks[1].stderr_file.as_ref().unwrap())
+        )
+        .unwrap(),
+        b"problem"
+    );
+}
+
+#[test]
+fn execution_cancellation_saves_the_current_and_pending_checks_as_interrupted() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let report = store
+        .create("default", vec![], ["long", "pending"])
+        .unwrap();
+    let cancellation = CancellationToken::new();
+    let worker_cancellation = cancellation.clone();
+    let worker = std::thread::spawn(move || {
+        let mut report = report;
+        let commands = [
+            shell_task("long", "sleep 30"),
+            shell_task("pending", "printf should-not-run"),
+        ];
+        let results = report.execute_sequence(
+            &Runner::default(),
+            &commands,
+            &worker_cancellation,
+            |_| vec![],
+        );
+        (report, results)
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    cancellation.cancel();
+    let (report, results) = worker.join().unwrap();
+    let results = results.unwrap();
+
+    assert_eq!(results.len(), 2);
+    assert!(
+        results
+            .iter()
+            .all(|result| result.status == TaskStatus::Interrupted)
+    );
+    assert_eq!(report.report().status, AuditStatus::Interrupted);
+    assert_eq!(report.report().summary.interrupted, 2);
+    let persisted = store.latest().unwrap().unwrap();
+    assert_eq!(persisted.status, AuditStatus::Interrupted);
+    assert_eq!(persisted.checks[0].status, CheckStatus::Interrupted);
+    assert_eq!(persisted.checks[1].status, CheckStatus::Interrupted);
+}
+
+fn shell_task(name: &str, script: &str) -> CommandSpec {
+    CommandSpec::new(name, "/bin/sh").args(["-c", script])
+}

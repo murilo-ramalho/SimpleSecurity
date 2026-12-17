@@ -44,7 +44,7 @@ O cliente `clamdscan` não altera os limites de trabalhadores do daemon existent
 
 O acompanhamento local deverá registrar estado, duração, saída, erros e código de retorno de cada processo, quando disponíveis, sem enviar telemetria a terceiros. A barra geral deverá contar etapas encerradas em relação às selecionadas, incluindo falhas e etapas ignoradas. Isso não é uma medida do tempo restante. Cada etapa deverá informar duração; porcentagens individuais só serão exibidas quando existir uma medida confiável.
 
-O relatório deverá registrar escopo efetivo, resultados, saída das ferramentas, falhas e limitações. Pode conter dados pessoais e de rede; revise antes de compartilhar. Para detalhes de implementação e situações em que uma gravação completa não é possível, consulte o [plano](PLANO.md).
+O modelo de relatório registra escopo, resultados, stdout/stderr, falhas e limitações. As gravações usam manifestos JSON atualizados por etapa e artefatos binários, com permissões privadas. `security --report` consulta o último relatório; a CLI ainda não executa as auditorias que o produziriam. O conteúdo pode conter dados pessoais e de rede; revise antes de compartilhar. Para limites de gravação, consulte o [plano](PLANO.md).
 
 ## Fontes para implementação
 

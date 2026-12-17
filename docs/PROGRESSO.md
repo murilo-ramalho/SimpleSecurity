@@ -44,3 +44,13 @@ A validação foi executada em Docker descartável. `scripts/dev.sh fmt`, `scrip
 O executor ainda não está conectado aos comandos de auditoria. O assunto do commit local desta entrega é `feat: add sequential process runner`.
 
 Limitação conhecida: o executor armazena stdout e stderr integralmente em memória. A integração com o relatório deverá gravar a saída incrementalmente antes de ser usada por verificações que produzam grandes volumes de texto.
+
+## Fase 3 concluída: relatórios e resumo
+
+O módulo `src/report.rs` cria relatórios sob `XDG_STATE_HOME/simplesecurity/reports` ou `$HOME/.local/state/simplesecurity/reports`. Diretórios usam `0700`, manifestos e saídas `0600`. Cada execução recebe um identificador único, um manifesto `report.json` atualizado por substituição atômica e arquivos binários separados para stdout/stderr. Resultados de falha e interrupção também são gravados; etapas pendentes em execução interrompida ficam identificadas. A leitura do relatório mais recente valida manifestos e caminhos laterais, e escapa controles do terminal.
+
+O resumo não converte avisos em ameaças. Ele distingue ameaças, avisos, erros, verificações concluídas, ignoradas e interrompidas. Os códigos implementados seguem `docs/DECISOES.md`: 0 limpo, 1 aviso, 2 erro ou incompletude, 3 ameaça completa, 4 ameaça com incompletude, 130 SIGINT e 143 SIGTERM. Interrupção tem precedência.
+
+Ciclo TDD: testes iniciais falharam pela ausência do módulo e do método de execução sequencial com relatório. A implementação acrescentou leitura `security --report`, persistência incremental por etapa, execução simulada com continuação após falha e cancelamento do processo atual. A suíte final contém 50 testes: 15 de configuração, 5 de ajuda, 5 de CLI para relatório, 12 de relatórios e 13 do executor. `scripts/dev.sh fmt`, `scripts/dev.sh build`, `scripts/dev.sh check` e `scripts/dev.sh run --report` passaram em Docker; `check` aprovou rustfmt, Clippy sem warnings e todos os testes. A CLI imprimiu `No reports found.` e encerrou com código 0 no container limpo.
+
+Limite: embora o relatório preserve exatamente os bytes dos artefatos de cada etapa, o executor ainda acumula a saída do processo em memória antes de persistir. A CLI já consulta relatórios, mas os comandos de auditoria ainda não estão conectados ao executor, então o uso normal do binário ainda não cria relatórios.

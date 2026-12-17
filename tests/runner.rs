@@ -145,6 +145,15 @@ fn already_cancelled_task_does_not_spawn() {
 }
 
 #[test]
+fn cancellation_token_keeps_sigterm_cause_for_report_exit_code() {
+    let token = CancellationToken::new();
+    token.cancel_with_signal(libc::SIGTERM);
+
+    assert!(token.is_cancelled());
+    assert_eq!(token.signal(), Some(libc::SIGTERM));
+}
+
+#[test]
 fn zero_timeout_is_rejected_before_spawn() {
     let task = shell("invalid-timeout", "exit 0").timeout(Duration::ZERO);
     let result = Runner::default().run_one(&task, &CancellationToken::new());

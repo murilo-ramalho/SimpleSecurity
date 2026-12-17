@@ -5,6 +5,7 @@ use crate::{
     app,
     config::{self, Config, Profile},
 };
+use simplesecurity::report::ReportStore;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum Tool {
@@ -81,6 +82,14 @@ pub struct Cli {
     plan: bool,
     #[arg(long)]
     non_interactive: bool,
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "config", "config_init", "config_show", "config_check", "full", "network",
+            "threads", "tools", "paths", "plan", "non_interactive"
+        ]
+    )]
+    report: bool,
 }
 
 pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
@@ -109,6 +118,15 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
             print!("{}", config::display(&config));
         } else {
             println!("Configuration is valid: {}", path.display());
+        }
+        return Ok(());
+    }
+
+    if cli.report {
+        let store = ReportStore::from_environment()?;
+        match store.render_latest()? {
+            Some(report) => print!("{report}"),
+            None => println!("No reports found."),
         }
         return Ok(());
     }

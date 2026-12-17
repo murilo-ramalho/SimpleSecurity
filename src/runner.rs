@@ -108,8 +108,15 @@ impl TaskResult {
     }
 }
 
+#[derive(Debug, Default)]
+struct CancellationState {
+    manual: AtomicBool,
+    sigint: Arc<AtomicBool>,
+    sigterm: Arc<AtomicBool>,
+}
+
 #[derive(Clone, Debug, Default)]
-pub struct CancellationToken(Arc<AtomicBool>);
+pub struct CancellationToken(Arc<CancellationState>);
 
 impl CancellationToken {
     pub fn new() -> Self {
@@ -117,17 +124,37 @@ impl CancellationToken {
     }
 
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.manual.store(true, Ordering::SeqCst);
+    }
+
+    pub fn cancel_with_signal(&self, signal: i32) {
+        match signal {
+            signal_hook::consts::SIGINT => self.0.sigint.store(true, Ordering::SeqCst),
+            signal_hook::consts::SIGTERM => self.0.sigterm.store(true, Ordering::SeqCst),
+            _ => self.cancel(),
+        }
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.manual.load(Ordering::SeqCst)
+            || self.0.sigint.load(Ordering::SeqCst)
+            || self.0.sigterm.load(Ordering::SeqCst)
+    }
+
+    pub fn signal(&self) -> Option<i32> {
+        if self.0.sigterm.load(Ordering::SeqCst) {
+            Some(signal_hook::consts::SIGTERM)
+        } else if self.0.sigint.load(Ordering::SeqCst) {
+            Some(signal_hook::consts::SIGINT)
+        } else {
+            None
+        }
     }
 
     pub fn from_process_signals() -> io::Result<Self> {
         let token = Self::new();
-        signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&token.0))?;
-        signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&token.0))?;
+        signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&token.0.sigint))?;
+        signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&token.0.sigterm))?;
         Ok(token)
     }
 }
