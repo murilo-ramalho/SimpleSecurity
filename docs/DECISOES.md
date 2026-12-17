@@ -1,0 +1,83 @@
+# Decisões para a primeira versão
+
+Estas decisões orientam a implementação do SimpleSecurity em Rust. O aplicativo permanece em planejamento. Comandos e configurações abaixo representam a interface prevista e ainda precisam de testes em Arch Linux.
+
+## Perfis e escopo
+
+Todas as onze ferramentas ficam habilitadas no perfil padrão e completo, sujeitas à disponibilidade e permissões. O perfil de rede seleciona UFW, OpenSnitch, SS e Systemctl. A execução é sequencial, com concorrência apenas na varredura do ClamAV.
+
+O ClamAV verifica `/etc`, `/usr`, `/boot`, `/opt` e `/var/lib/pacman/local` por padrão. O perfil completo amplia para os arquivos locais regulares do sistema, incluindo `/home`, `/root`, `/tmp` e `/var/tmp`. Excluir sistemas virtuais (`/proc`, `/sys`, `/dev`, `/run`), caches desnecessários e compartilhamentos. Discos adicionais exigem caminhos explícitos mesmo no perfil completo. Detectar montagens, inclusive bind mounts, e evitar seguir links simbólicos. Registrar cobertura, exclusões e erros de acesso.
+
+## Dependências
+
+Usar os repositórios oficiais do Arch, sem integração com AUR inicialmente. Mapear ClamAV, FreshClam e sigtool para `clamav`, Rkhunter para `rkhunter`, Lynis para `lynis`, UFW para `ufw`, OpenSnitch para `opensnitch`, SS para `iproute2`, utilitários systemd para `systemd` e Pacman para `pacman`.
+
+Detectar ausências antes da auditoria e apresentar uma oferta agrupada, permitindo selecionar pacotes. Mostrar origem, comando e privilégios, com resposta padrão negativa. Usar instalação explícita com `pacman -S --needed`, sem habilitar serviços ou alterar configurações após instalar. Recusa ou falha permite continuar etapas independentes e torna a cobertura parcial explícita. Nunca atualizar apenas as bases com `pacman -Sy`.
+
+`security --doctor` consulta dependências e permissões. `--non-interactive` desativa perguntas e instalações, usando somente privilégios já disponíveis sem interação.
+
+## Configuração
+
+Adotar TOML e valores padrão incorporados ao binário. Respeitar XDG, com configuração em `~/.config/simplesecurity/config.toml`, relatórios em `~/.local/state/simplesecurity/reports/` e cache em `~/.cache/simplesecurity/` quando as variáveis correspondentes não estiverem definidas.
+
+Argumentos da CLI prevalecem sobre o arquivo do usuário, que prevalece sobre os padrões internos. Configurações nativas das ferramentas permanecem independentes e seus limites são respeitados. Opções não suportadas ou conflitos devem ser explicados, sem sobrescrever configurações do sistema.
+
+Oferecer `--config-init` sem sobrescrita, `--config-show` para consultar valores efetivos e `--config-check` para validar. Configuração inválida impede iniciar a auditoria.
+
+Cada ferramenta terá seção própria com `enabled`. Expor opções suportadas e validadas, incluindo caminhos e exclusões do ClamAV, concorrência, detalhes do Pacman, saída do UFW, escopo do SS e janela do Journalctl. Não oferecer argumentos arbitrários perigosos. Testar cada configuração em ambiente temporário isolado.
+
+## ClamAV
+
+Controlar uma fila limitada de arquivos no cliente, usando socket Unix local. `--threads N` limita solicitações simultâneas, com padrão de até quatro trabalhos limitado pelas CPUs disponíveis. A capacidade do daemon pode reduzir o paralelismo efetivo, que deverá ser informado quando conhecido.
+
+Reutilizar daemon utilizável sem reconfigurá-lo. Se necessário, iniciar processo temporário com configuração e socket privados, aguardando disponibilidade com prazo. Encerrar somente recursos próprios em conclusão ou interrupção tratável. Validar esse mecanismo em protótipo isolado, incluindo permissões e arquivos excluídos.
+
+Medir progresso por arquivos processados sobre arquivos enumerados quando houver denominador confiável. Durante enumeração ou sem medida confiável, mostrar atividade. Não confundir quantidade de solicitações com número garantido de threads internas.
+
+## Assinaturas
+
+`security` consulta versão e idade locais. `--update` atualiza assinaturas e executa auditoria, enquanto `--update-only` somente atualiza. Atualização e download exigem ação explícita e acesso à rede.
+
+Adotar aviso configurável após 48 horas. Oferecer atualização se a base estiver antiga, ausente ou inutilizável. Uma base válida pode ser usada após recusa, registrando a limitação. Sem base utilizável, ignorar a varredura e registrar auditoria incompleta. Verificar atualização em andamento para evitar concorrência. Idade local não comprova atualidade em relação ao servidor.
+
+## Relatórios e acompanhamento
+
+Cada execução terá diretório privado com `report.json` estruturado e logs textuais das ferramentas. Gravar incrementalmente, marcar execução parcial e preservar resultados já coletados. Falhas de disco, energia e encerramento forçado limitam essa garantia.
+
+Registrar estados, PID, início, término, duração, stdout, stderr, retorno e motivos de falha. CPU e memória podem ser amostradas quando mensuráveis, identificando limites de visibilidade e sem inventar dados. Todo acompanhamento fica local, sem transmissão externa.
+
+O Journalctl consulta 24 horas por padrão e sete dias no perfil completo, sujeito à retenção e permissões existentes. Os relatórios podem conter dados pessoais e exigem revisão antes de compartilhamento. Preservar histórico até remoção explícita.
+
+Oferecer `--report` para último relatório, `--reports` para histórico e `--report --json` para saída estruturada.
+
+| Código | Resultado |
+| --- | --- |
+| 0 | Conclusão sem achados |
+| 1 | Avisos |
+| 2 | Erro, configuração inválida ou cobertura incompleta |
+| 3 | Detecção de ameaça, sem execução incompleta |
+| 4 | Detecção de ameaça com execução incompleta |
+| 130 | Interrupção pelo usuário |
+| 143 | Encerramento por SIGTERM |
+
+Interrupções prevalecem. Fora delas, combinar detecção e incompletude conforme a tabela, e usar aviso somente quando nenhuma dessas condições existir. O relatório conserva todos os estados individuais. Detecção não equivale a confirmação de invasão.
+
+## Distribuição e manutenção
+
+Usar pacote `simplesecurity`, executável `security`, Rust e Cargo, licença MIT, Semantic Versioning e primeira versão `0.1.0`, inicialmente em Arch Linux x86_64. Versionar `Cargo.lock`. Distribuir código-fonte e posteriormente binário com checksum SHA-256 e assinatura. PKGBUILD e AUR são evolução futura.
+
+Após implementação, validar instalação por `cargo install --path . --locked`. Publicações e atualização do aplicativo são manuais. Não criar workflows, branches ou enviar ao remoto neste ambiente. Commits locais são permitidos.
+
+Planejar interface em português e inglês com detecção do idioma do sistema e identificadores em inglês. Usar TDD simples, `cargo test`, rustfmt e Clippy. Automatizar testes com diretórios temporários, configurações fictícias e executáveis simulados, sem modificar a máquina do usuário. Impedir auditorias simultâneas do mesmo usuário com bloqueio liberado ao encerrar e oferecer cancelamento e limites de tempo configuráveis.
+
+## Referências
+
+- [Pacotes oficiais do Arch](https://archlinux.org/packages/)
+- [Varredura ClamAV](https://docs.clamav.net/manual/Usage/Scanning.html)
+- [Protocolo clamd](https://docs.clamav.net/manual/Usage/ClamdProtocol.html)
+- [Assinaturas ClamAV](https://docs.clamav.net/manual/Usage/SignatureManagement.html)
+- [Padrão XDG](https://specifications.freedesktop.org/basedir/latest/)
+- [Cargo install](https://doc.rust-lang.org/cargo/commands/cargo-install.html)
+- [Semantic Versioning](https://semver.org/lang/pt-BR/)
+
+O desenvolvimento seguirá o ciclo de Docker descartável, TDD, comprovação de comportamento e commits locais definido no [plano de implementação](PLANO.md). Testes e aplicação não serão executados contra o host durante o desenvolvimento.

@@ -1,2 +1,60 @@
 # SimpleSecurity
- 
+
+O SimpleSecurity é um projeto de CLI em Rust para reunir verificações de segurança existentes no Linux em um único comando. O foco inicial é o Arch Linux. Ele foi concebido para executar as ferramentas sequencialmente, apresentar seus resultados e salvar um relatório local.
+
+**Estado: em planejamento.** O aplicativo ainda não foi implementado. Os comandos, a instalação e o comportamento descritos aqui são objetivos do projeto e não estão disponíveis para uso.
+
+O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a investigar problemas, mas não comprovam que um sistema esteja seguro ou comprometido.
+
+## Funcionalidades previstas
+
+- Verificações com ClamAV, Rkhunter, Lynis, Pacman, UFW, OpenSnitch e utilitários do sistema.
+- Execução sequencial, com paralelismo configurável para a varredura do ClamAV quando possível.
+- Seleção de ferramentas e diretórios; perfil padrão restrito a arquivos do sistema.
+- Configuração simples das ferramentas e de opções suportadas, respeitando as configurações existentes de cada aplicativo.
+- Progresso baseado em informações reais, duração das etapas e relatório local, inclusive em falhas tratáveis.
+- Identificação de dependências ausentes, oferta explícita de instalação quando suportada e solicitação de privilégios apenas quando necessários.
+- Configuração padrão utilizável e acompanhamento local do estado, tempo e saída de cada processo.
+
+A aplicação não terá telemetria, execução automática, interface gráfica, banco de dados ou servidor. Não excluirá arquivos nem alterará automaticamente configurações de segurança. A atualização de assinaturas será uma operação explícita, pois acessa a rede e altera a base local.
+
+## Requisitos e instalação
+
+Estão previstos Linux, um binário compilado em Rust e as ferramentas externas selecionadas. O suporte inicial será direcionado ao Arch Linux. Cada ferramenta será uma dependência independente. Antes da execução, o aplicativo deverá identificar ferramentas ausentes e oferecer sua instalação quando houver um método suportado e validado, informando pacote, comando e privilégios necessários. A instalação somente ocorrerá com consentimento explícito; se for recusada ou falhar, as verificações independentes poderão continuar. Em modo não interativo, a aplicação não deverá instalar automaticamente.
+
+**Ainda não há pacote ou instruções de instalação validadas.** Esta seção receberá versões suportadas e comandos de instalação após a implementação e testes em Arch. Não execute comandos de instalação presumidos a partir do plano.
+
+## Uso planejado
+
+| Comando | Finalidade |
+| --- | --- |
+| `security` | Executar o perfil padrão. |
+| `security --full` | Executar o perfil completo, ampliando o escopo dos arquivos. |
+| `security --network` | Executar verificações de rede e serviços ativos. |
+| `security --threads 10` | Solicitar paralelismo para o ClamAV, sujeito à capacidade efetiva disponível. |
+| `security --tool clamav --tool lynis` | Selecionar ferramentas. |
+| `security --path /caminho` | Selecionar diretórios para o ClamAV. |
+| `security --report` | Consultar o relatório mais recente. |
+| `security --help` | Consultar opções e exemplos. |
+
+A configuração deverá documentar valores padrão, validação e precedência, sem sobrescrever arquivos de configuração dos aplicativos. As opções disponíveis dependerão do suporte verificado em cada ferramenta; parâmetros arbitrários ou perigosos não serão aceitos. Os nomes das opções, suas combinações e a forma de atualizar assinaturas precisam ser validados na implementação. `--full` poderá incluir arquivos pessoais e outros sistemas de arquivos acessíveis; o escopo efetivo deverá ser mostrado antes da execução.
+
+## Resultados e privacidade
+
+O acompanhamento dos processos será local: estado, duração, saída, erros e código de retorno serão apresentados ou registrados conforme disponíveis. Nenhum dado de acompanhamento será enviado a terceiros.
+
+O resumo deverá distinguir detecções, avisos, erros, etapas concluídas, ignoradas e interrompidas. Uma porta aberta, um serviço ativo ou uma alteração em arquivo de pacote não comprova uma invasão. Arquivos inacessíveis e outras limitações devem ser informados.
+
+Relatórios podem conter caminhos, usuários, serviços, conexões e registros de autenticação. Eles deverão ser armazenados localmente em diretório privado; revise-os antes de compartilhar. A persistência incremental deverá preservar resultados parciais em interrupções tratáveis, mas não pode garantir gravação completa em falta de energia, `SIGKILL` ou falha de disco.
+
+## Documentação
+
+- [Verificações e interpretação](docs/VERIFICACOES.md)
+- [Desenvolvimento e contribuição](CONTRIBUTING.md)
+- [Orientações para agentes](AGENTS.md)
+- [Política de segurança](SECURITY.md)
+- [Plano de implementação](docs/PLANO.md)
+
+A licença MIT é pretendida; o arquivo de licença ainda precisa ser adicionado antes da publicação.
+
+Consulte as [decisões para a primeira versão](docs/DECISOES.md) para os perfis, configuração, dependências, concorrência, relatórios e distribuição definidos. Esse documento prevalece sobre pontos anteriormente apresentados como pendentes ou exemplos neste arquivo.

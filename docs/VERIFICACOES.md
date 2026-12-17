@@ -1,0 +1,58 @@
+# Verificações e interpretação
+
+Este guia descreve o comportamento **planejado**. As integrações ainda não foram implementadas; comandos, dependências e privilégios efetivos devem ser validados nas versões suportadas antes de serem documentados como disponíveis.
+
+## Princípios
+
+As ferramentas deverão ser executadas sequencialmente. O ClamAV poderá usar processamento paralelo internamente. A aplicação deverá detectar ferramenta ausente e oferecer sua instalação quando houver método suportado, mostrando pacote, comando e privilégios. A instalação exige consentimento explícito; se recusada ou indisponível, ou em modo não interativo, a etapa será registrada e outras verificações independentes poderão continuar. A aplicação também deverá registrar acesso negado, falha e cobertura parcial. Apenas subprocessos que precisem de privilégios deverão solicitá-los.
+
+Detecções, avisos e erros têm significados diferentes. Saída de uma ferramenta é evidência para investigação, não diagnóstico automático de invasão. Uma etapa sem acesso a todos os dados necessários não deve ser apresentada como aprovada.
+
+## Ferramentas
+
+| Ferramenta | Objetivo e resultado esperado | Privilégios e limitações a validar |
+| --- | --- | --- |
+| FreshClam | Consultar a versão e a idade das assinaturas locais. Uma atualização deve ser explícita. | Atualizar acessa a rede e escreve na base; idade local não comprova que ela é a mais recente. Confirmar acesso e comandos na instalação suportada. |
+| ClamAV | Identificar arquivos que correspondam a assinaturas de malware e registrar erros de leitura. | A cobertura depende de permissões, assinaturas, escopo e configuração do daemon. Uma detecção requer análise; nenhuma opção de remoção será usada. |
+| Rkhunter | Procurar indícios de rootkits, backdoors e alterações suspeitas. | Pode precisar de privilégios para cobertura adequada. Avisos e códigos diferentes de zero não significam automaticamente comprometimento. |
+| Lynis | Auditar configurações e apresentar avisos e sugestões. | Algumas verificações precisam de privilégios; sugestões dependem do contexto do sistema. |
+| Pacman | Verificar arquivos pertencentes aos pacotes instalados, incluindo propriedades disponíveis. | Alterações e ausências podem ser legítimas; a verificação não prova integridade completa. |
+| UFW | Consultar o estado do UFW. | A consulta pode exigir privilégios. UFW inativo não demonstra ausência de outras regras de firewall. |
+| OpenSnitch | Consultar o estado do serviço de firewall de saída instalado. | O nome do serviço depende do pacote. Serviço ativo não comprova cobertura ou eficácia das regras. |
+| SS | Registrar portas em escuta e conexões. | Informações de processos podem depender de privilégios. Uma porta aberta não é automaticamente uma ameaça. |
+| Systemctl | Listar serviços ativos. | A disponibilidade depende do systemd e das permissões. Serviço ativo não é automaticamente malicioso. |
+| Loginctl | Listar sessões disponíveis. | A visibilidade depende do ambiente e das permissões. Uma sessão desconhecida precisa de investigação. |
+| Journalctl | Consultar registros de autenticação em uma janela a definir. | Acesso e conteúdo variam conforme permissões e configuração. A ausência de eventos não comprova ausência de incidentes. |
+
+## Configuração
+
+Está prevista uma configuração padrão utilizável sem ajustes prévios e uma forma simples de selecionar ferramentas e configurar suas opções suportadas, respeitando a configuração existente de cada aplicativo. O formato, a precedência entre configurações e as opções disponíveis serão documentados e testados quando implementados. O SimpleSecurity não deverá sobrescrever arquivos de configuração do sistema nem aceitar parâmetros arbitrários ou perigosos. Cada opção deverá ter testes automatizados com configurações fictícias em local isolado.
+
+## Escopo da varredura
+
+O perfil padrão deverá usar uma lista explícita de diretórios do sistema, como `/etc`, `/usr`, `/boot` e partes a definir de `/var`. Arquivos pessoais, discos adicionais, sistemas virtuais e caches desnecessários deverão ser excluídos. A implementação deve considerar montagens e links simbólicos e informar exclusões e erros de leitura.
+
+O perfil completo deverá ampliar o escopo, inclusive para arquivos pessoais e outros sistemas de arquivos acessíveis. O usuário também poderá selecionar caminhos explicitamente. A lista efetiva deverá ser apresentada antes da execução e registrada no relatório; nenhum perfil poderá garantir cobertura de arquivos inacessíveis.
+
+## ClamAV e assinaturas
+
+O plano prevê usar `clamd` e `clamdscan`, sem remover, mover ou colocar arquivos em quarentena. Uma instância preexistente não deverá ser parada nem reconfigurada. Uma instância iniciada pela aplicação deverá ser encerrada pela própria execução, inclusive quando houver interrupção tratável; falhas de limpeza devem ser relatadas.
+
+O cliente `clamdscan` não altera os limites de trabalhadores do daemon existente. Por isso, `--threads` é uma solicitação de concorrência, cujo comportamento e possibilidade de imposição ainda precisam ser validados. O aplicativo deverá informar o limite efetivo quando conhecido e qualquer restrição. Ver [documentação do ClamAV](https://docs.clamav.net/manual/Usage/Scanning.html) e [protocolo do daemon](https://docs.clamav.net/manual/Usage/ClamdProtocol.html).
+
+## Progresso e relatório
+
+O acompanhamento local deverá registrar estado, duração, saída, erros e código de retorno de cada processo, quando disponíveis, sem enviar telemetria a terceiros. A barra geral deverá contar etapas encerradas em relação às selecionadas, incluindo falhas e etapas ignoradas. Isso não é uma medida do tempo restante. Cada etapa deverá informar duração; porcentagens individuais só serão exibidas quando existir uma medida confiável.
+
+O relatório deverá registrar escopo efetivo, resultados, saída das ferramentas, falhas e limitações. Pode conter dados pessoais e de rede; revise antes de compartilhar. Para detalhes de implementação e situações em que uma gravação completa não é possível, consulte o [plano](PLANO.md).
+
+## Fontes para implementação
+
+- [Manual do Rkhunter](https://man.archlinux.org/man/rkhunter.8)
+- [Manual do Pacman](https://man.archlinux.org/man/pacman.8)
+- [Documentação do Lynis](https://cisofy.com/documentation/lynis/)
+- [Documentação do OpenSnitch](https://github.com/evilsocket/opensnitch/wiki)
+
+Os manuais oficiais de cada ferramenta e as diferenças de versão devem ser consultados antes de implementar seus comandos.
+
+Consulte as [decisões para a primeira versão](DECISOES.md) para os perfis, configuração, dependências, concorrência, relatórios e distribuição definidos. Esse documento prevalece sobre pontos anteriormente apresentados como pendentes ou exemplos neste arquivo.
