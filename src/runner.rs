@@ -1,0 +1,414 @@
+use std::{
+    ffi::{OsStr, OsString},
+    io::{self, Read},
+    path::PathBuf,
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Privilege {
+    None,
+    Required,
+}
+
+#[derive(Clone, Debug)]
+pub struct CommandSpec {
+    pub name: String,
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub timeout: Option<Duration>,
+    pub privilege: Privilege,
+}
+
+impl CommandSpec {
+    pub fn new(name: impl Into<String>, program: impl Into<PathBuf>) -> Self {
+        Self {
+            name: name.into(),
+            program: program.into(),
+            args: Vec::new(),
+            timeout: None,
+            privilege: Privilege::None,
+        }
+    }
+
+    pub fn args<I, S>(mut self, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+    {
+        self.args
+            .extend(args.into_iter().map(|arg| arg.as_ref().to_owned()));
+        self
+    }
+
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+
+    pub fn privileged(mut self, privilege: Privilege) -> Self {
+        self.privilege = privilege;
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TaskStatus {
+    Completed,
+    Failed,
+    Error,
+    TimedOut,
+    Interrupted,
+}
+
+#[derive(Clone, Debug)]
+pub struct TaskResult {
+    pub name: String,
+    pub status: TaskStatus,
+    pub pid: Option<u32>,
+    pub exit_code: Option<i32>,
+    pub duration: Duration,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum ProcessEvent {
+    Started {
+        task_name: String,
+        pid: u32,
+        started_at: Instant,
+    },
+    Finished {
+        task_name: String,
+        status: TaskStatus,
+        duration: Duration,
+    },
+}
+
+impl TaskResult {
+    fn not_started(name: &str, status: TaskStatus, message: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            status,
+            pid: None,
+            exit_code: None,
+            duration: Duration::ZERO,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            error: Some(message.to_owned()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CancellationToken(Arc<AtomicBool>);
+
+impl CancellationToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+
+    pub fn from_process_signals() -> io::Result<Self> {
+        let token = Self::new();
+        signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&token.0))?;
+        signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&token.0))?;
+        Ok(token)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Runner {
+    privilege_program: PathBuf,
+    poll_interval: Duration,
+    terminate_grace: Duration,
+}
+
+impl Default for Runner {
+    fn default() -> Self {
+        Self {
+            privilege_program: PathBuf::from("/usr/bin/sudo"),
+            poll_interval: Duration::from_millis(25),
+            terminate_grace: Duration::from_millis(250),
+        }
+    }
+}
+
+impl Runner {
+    pub fn new(privilege_program: impl Into<PathBuf>) -> Self {
+        Self {
+            privilege_program: privilege_program.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn run_sequence(
+        &self,
+        commands: &[CommandSpec],
+        cancellation: &CancellationToken,
+    ) -> Vec<TaskResult> {
+        self.run_sequence_with(commands, cancellation, |_| {})
+    }
+
+    pub fn run_sequence_with<F>(
+        &self,
+        commands: &[CommandSpec],
+        cancellation: &CancellationToken,
+        mut observer: F,
+    ) -> Vec<TaskResult>
+    where
+        F: FnMut(&ProcessEvent),
+    {
+        let mut results = Vec::with_capacity(commands.len());
+        for command in commands {
+            if cancellation.is_cancelled() {
+                let result = TaskResult::not_started(
+                    &command.name,
+                    TaskStatus::Interrupted,
+                    "not started because execution was interrupted",
+                );
+                observer(&ProcessEvent::Finished {
+                    task_name: result.name.clone(),
+                    status: result.status,
+                    duration: result.duration,
+                });
+                results.push(result);
+            } else {
+                results.push(self.run_one_with(command, cancellation, &mut observer));
+            }
+        }
+        results
+    }
+
+    pub fn run_one(&self, task: &CommandSpec, cancellation: &CancellationToken) -> TaskResult {
+        self.run_one_with(task, cancellation, &mut |_| {})
+    }
+
+    pub fn run_one_with<F>(
+        &self,
+        task: &CommandSpec,
+        cancellation: &CancellationToken,
+        observer: &mut F,
+    ) -> TaskResult
+    where
+        F: FnMut(&ProcessEvent),
+    {
+        let started = Instant::now();
+        if cancellation.is_cancelled() {
+            let result = TaskResult::not_started(
+                &task.name,
+                TaskStatus::Interrupted,
+                "not started because execution was interrupted",
+            );
+            observer(&ProcessEvent::Finished {
+                task_name: result.name.clone(),
+                status: result.status,
+                duration: result.duration,
+            });
+            return result;
+        }
+        if task.timeout.is_some_and(|timeout| timeout.is_zero()) {
+            let result = TaskResult::not_started(
+                &task.name,
+                TaskStatus::Error,
+                "timeout must be greater than zero",
+            );
+            observer(&ProcessEvent::Finished {
+                task_name: result.name.clone(),
+                status: result.status,
+                duration: result.duration,
+            });
+            return result;
+        }
+
+        let mut command = match task.privilege {
+            Privilege::None => Command::new(&task.program),
+            Privilege::Required => {
+                let mut command = Command::new(&self.privilege_program);
+                command.arg("--").arg(&task.program);
+                command
+            }
+        };
+        command
+            .args(&task.args)
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        configure_process_group(&mut command);
+
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                let result = TaskResult {
+                    name: task.name.clone(),
+                    status: TaskStatus::Error,
+                    pid: None,
+                    exit_code: None,
+                    duration: started.elapsed(),
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    error: Some(format!("cannot start {}: {error}", task.program.display())),
+                };
+                observer(&ProcessEvent::Finished {
+                    task_name: result.name.clone(),
+                    status: result.status,
+                    duration: result.duration,
+                });
+                return result;
+            }
+        };
+        let pid = child.id();
+        observer(&ProcessEvent::Started {
+            task_name: task.name.clone(),
+            pid,
+            started_at: started,
+        });
+        let stdout_reader = read_stream(child.stdout.take());
+        let stderr_reader = read_stream(child.stderr.take());
+        let mut status = TaskStatus::Completed;
+        let mut error = None;
+        let exit_status = loop {
+            match child.try_wait() {
+                Ok(Some(exit_status)) => break Some(exit_status),
+                Ok(None) => {}
+                Err(wait_error) => {
+                    status = TaskStatus::Error;
+                    error = Some(format!("cannot wait for process: {wait_error}"));
+                    terminate(&mut child, self.terminate_grace, self.poll_interval);
+                    break child.wait().ok();
+                }
+            }
+            if cancellation.is_cancelled() {
+                status = TaskStatus::Interrupted;
+                terminate(&mut child, self.terminate_grace, self.poll_interval);
+                break child.wait().ok();
+            }
+            if task
+                .timeout
+                .is_some_and(|timeout| started.elapsed() >= timeout)
+            {
+                status = TaskStatus::TimedOut;
+                terminate(&mut child, self.terminate_grace, self.poll_interval);
+                break child.wait().ok();
+            }
+            thread::sleep(self.poll_interval);
+        };
+        let stdout = join_stream(stdout_reader);
+        let stderr = join_stream(stderr_reader);
+        let stdout = match stdout {
+            Ok(bytes) => bytes,
+            Err(stream_error) => {
+                error = Some(format!("cannot capture stdout: {stream_error}"));
+                Vec::new()
+            }
+        };
+        let stderr = match stderr {
+            Ok(bytes) => bytes,
+            Err(stream_error) => {
+                error = Some(match error {
+                    Some(previous) => format!("{previous}; cannot capture stderr: {stream_error}"),
+                    None => format!("cannot capture stderr: {stream_error}"),
+                });
+                Vec::new()
+            }
+        };
+        if error.is_some() && !matches!(status, TaskStatus::Interrupted | TaskStatus::TimedOut) {
+            status = TaskStatus::Error;
+        } else if status == TaskStatus::Completed {
+            status = match exit_status.as_ref().and_then(ExitStatus::code) {
+                Some(0) => TaskStatus::Completed,
+                _ => TaskStatus::Failed,
+            };
+        }
+
+        let result = TaskResult {
+            name: task.name.clone(),
+            status,
+            pid: Some(pid),
+            exit_code: exit_status.and_then(|result| result.code()),
+            duration: started.elapsed(),
+            stdout,
+            stderr,
+            error,
+        };
+        observer(&ProcessEvent::Finished {
+            task_name: result.name.clone(),
+            status: result.status,
+            duration: result.duration,
+        });
+        result
+    }
+}
+
+fn read_stream<R: Read + Send + 'static>(
+    stream: Option<R>,
+) -> thread::JoinHandle<io::Result<Vec<u8>>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut stream) = stream {
+            stream.read_to_end(&mut bytes)?;
+        }
+        Ok(bytes)
+    })
+}
+
+fn join_stream(reader: thread::JoinHandle<io::Result<Vec<u8>>>) -> io::Result<Vec<u8>> {
+    reader
+        .join()
+        .unwrap_or_else(|_| Err(io::Error::other("stream reader thread panicked")))
+}
+
+#[cfg(unix)]
+fn configure_process_group(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    command.process_group(0);
+}
+
+#[cfg(not(unix))]
+fn configure_process_group(_command: &mut Command) {}
+
+fn terminate(child: &mut Child, grace: Duration, poll_interval: Duration) {
+    signal_process_group(child, false);
+    let deadline = Instant::now() + grace;
+    loop {
+        if Instant::now() >= deadline {
+            break;
+        }
+        let _ = child.try_wait();
+        thread::sleep(poll_interval);
+    }
+    signal_process_group(child, true);
+    if child.try_wait().ok().flatten().is_none() {
+        let _ = child.kill();
+    }
+}
+
+#[cfg(unix)]
+fn signal_process_group(child: &Child, force: bool) {
+    let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
+    let group = -(child.id() as libc::pid_t);
+    // The child starts its own process group so descendants are cancelled together.
+    unsafe {
+        libc::kill(group, signal);
+    }
+}
+
+#[cfg(not(unix))]
+fn signal_process_group(child: &Child, _force: bool) {
+    let _ = child.kill();
+}
