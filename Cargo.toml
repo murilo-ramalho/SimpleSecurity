@@ -1,0 +1,11 @@
+[package]
+name = "simplesecurity"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Local Linux security audit CLI integrating existing tools"
+license = "MIT"
+
+[[bin]]
+name = "security"
+path = "src/main.rs"

@@ -16,6 +16,14 @@ O grupo Docker foi concedido ao usuário. A sessão antiga permaneceu sem esse g
 
 Foi usada a base `archlinux@sha256:77c25013573c376b92eb96021aa0e2920d7430c0cb81c44dcfe98838d4b05b4a`. Rust e Cargo informaram versão 1.100.1. O teste comprovou usuário comum, ausência de `.git` e socket Docker no container, estado temporário gravável e compilação e execução de um programa mínimo, terminando com `toolchain smoke passed`.
 
-A primeira tentativa revelou `/tmp` sem permissão de execução. O runner passou a declarar `exec` nesse tmpfs para permitir executar testes e binários compilados. O Dockerfile recebeu digest padrão válido para eliminar o aviso de argumento vazio. O novo build e smoke test passaram. Sintaxe Bash e diff foram verificados. A fase zero ainda depende do pacote Rust mínimo e seus testes.
+A primeira tentativa revelou `/tmp` sem permissão de execução. O runner passou a declarar `exec` nesse tmpfs para permitir executar testes e binários compilados. O Dockerfile recebeu digest padrão válido para eliminar o aviso de argumento vazio. O novo build e smoke test passaram. Sintaxe Bash e diff foram verificados. A fase zero recebeu seu pacote Rust mínimo, testes iniciais e demonstração.
 
 O assunto do commit desta validação é `fix: validate disposable docker toolchain execution`.
+
+## Fase zero e primeiro comportamento da aplicação
+
+Foi criado o pacote Rust `simplesecurity` com binário `security`, sem dependências externas. A CLI inicial apresenta ajuda ao receber `--help`, `-h` ou nenhum argumento e retorna código 2 para opções desconhecidas ou argumentos extras depois da ajuda. A saída deixa claro que os comandos de auditoria ainda não estão implementados.
+
+Ciclo TDD: os três testes iniciais foram executados antes da implementação e falharam pelas razões esperadas. Após a implementação, foram adicionados dois testes de regressão e toda a suíte passou no Docker descartável. No Docker: `scripts/dev.sh build`, `scripts/dev.sh check`, `scripts/dev.sh run --help` e `scripts/dev.sh run` passaram. O check executou `cargo fmt --check`, `cargo clippy --offline --locked --all-targets -- -D warnings` e `cargo test --offline --locked`. Os cinco testes passaram. O container executou como usuário comum, sem rede, volumes, `.git` ou socket Docker.
+
+Limite atual: ainda não existem comandos de auditoria. Os argumentos e resultados testados cobrem somente a CLI de ajuda inicial. O comportamento de ferramentas, permissões e sistema permanece por implementar e verificar.

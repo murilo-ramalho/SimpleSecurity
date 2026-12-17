@@ -20,9 +20,9 @@ scripts/dev.sh check
 scripts/dev.sh run --help
 ```
 
-`check` executa rustfmt, Clippy e testes. `run` executa o binário security com os argumentos fornecidos. Ambos exigem Cargo.toml e Cargo.lock. As dependências precisam estar preparadas na imagem, que deve ser reconstruída após mudanças no código. Nenhum comando executa o aplicativo diretamente no host.
+`check` executa rustfmt, Clippy e testes. `run` executa o binário security com os argumentos fornecidos. Ambos exigem Cargo.toml e Cargo.lock, disponíveis desde a implementação inicial. As dependências precisam estar preparadas na imagem, que deve ser reconstruída após mudanças no código. Nenhum comando executa o aplicativo diretamente no host.
 
-O build e o smoke test foram validados com Rust e Cargo 1.100.1. O `/tmp` permite executar os binários compilados e continua temporário, com `nosuid` e `nodev`.
+O build, o smoke test e os primeiros testes da aplicação foram validados com Rust e Cargo 1.100.1. O `/tmp` permite executar os binários compilados e continua temporário, com `nosuid` e `nodev`.
 
 Os containers rodam sem rede, como usuário comum, com filesystem somente leitura e /tmp temporário. O runner limita CPU, memória e processos, remove capacidades e impede ganho de privilégios. Não há volumes, portas publicadas, namespaces do host ou socket Docker dentro do container. A remoção automática e o tratamento de interrupções limpam o container próprio. Imagem e cache de build permanecem disponíveis, sem limpeza global.
 

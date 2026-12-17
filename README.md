@@ -2,7 +2,7 @@
 
 O SimpleSecurity é um projeto de CLI em Rust para reunir verificações de segurança existentes no Linux em um único comando. O foco inicial é o Arch Linux. Ele foi concebido para executar as ferramentas sequencialmente, apresentar seus resultados e salvar um relatório local.
 
-**Estado: em planejamento.** O aplicativo ainda não foi implementado. Os comandos, a instalação e o comportamento descritos aqui são objetivos do projeto e não estão disponíveis para uso.
+**Estado: implementação inicial.** O binário `security` já oferece ajuda e validação básica de argumentos. As auditorias, configuração, relatórios e integrações ainda estão em desenvolvimento e não estão disponíveis para uso.
 
 O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a investigar problemas, mas não comprovam que um sistema esteja seguro ou comprometido.
 
@@ -37,7 +37,7 @@ Estão previstos Linux, um binário compilado em Rust e as ferramentas externas 
 | `security --report` | Consultar o relatório mais recente. |
 | `security --help` | Consultar opções e exemplos. |
 
-A configuração deverá documentar valores padrão, validação e precedência, sem sobrescrever arquivos de configuração dos aplicativos. As opções disponíveis dependerão do suporte verificado em cada ferramenta; parâmetros arbitrários ou perigosos não serão aceitos. Os nomes das opções, suas combinações e a forma de atualizar assinaturas precisam ser validados na implementação. `--full` poderá incluir arquivos pessoais e outros sistemas de arquivos acessíveis; o escopo efetivo deverá ser mostrado antes da execução.
+A configuração deverá documentar valores padrão, validação e precedência, sem sobrescrever arquivos de configuração dos aplicativos. As opções disponíveis dependerão do suporte verificado em cada ferramenta; parâmetros arbitrários ou perigosos não serão aceitos. As opções de auditoria abaixo são planejadas e ainda não estão implementadas. No estágio atual, a ajuda funciona com `--help`, `-h` ou sem argumentos; opções desconhecidas são rejeitadas. `--full` poderá incluir arquivos pessoais e outros sistemas de arquivos acessíveis; o escopo efetivo deverá ser mostrado antes da execução.
 
 ## Resultados e privacidade
 

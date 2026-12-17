@@ -1,6 +1,6 @@
 # Desenvolvimento e contribuição
 
-Obrigado pelo interesse no SimpleSecurity. O projeto está em planejamento: o pacote, a instalação e os testes ainda não existem. Este documento descreve como o projeto deverá ser desenvolvido e será atualizado com comandos verificados quando houver código.
+Obrigado pelo interesse no SimpleSecurity. O projeto está em implementação inicial. O pacote Rust, a CLI de ajuda e os primeiros testes já existem. As auditorias e instruções de instalação para usuários ainda estão em desenvolvimento.
 
 ## Antes de contribuir
 
@@ -14,7 +14,7 @@ Use TDD simples: escreva um teste para o comportamento desejado, confirme que el
 
 Durante o desenvolvimento, testes e aplicação devem rodar em Docker descartável. O ambiente e o runner local serão a primeira entrega, conforme o [plano](docs/PLANO.md). Não executar a aplicação contra o host, nem compartilhar seus serviços, dispositivos ou diretórios pessoais com o container. Registrar limitações das integrações que exigem systemd ou firewall de uma instalação completa.
 
-O projeto usará Rust e Cargo, com foco inicial no Arch Linux. As versões suportadas, instruções de compilação e comandos de teste serão definidos e verificados durante a implementação. Não há atualmente uma suíte de testes a executar.
+O projeto usará Rust e Cargo, com foco inicial no Arch Linux. As versões suportadas, instruções de compilação e comandos de teste serão definidos e verificados durante a implementação. A suíte inicial verifica `--help`, `-h`, a ajuda sem argumentos e a rejeição de argumentos desconhecidos.
 
 Os testes automatizados deverão simular ferramentas e subprocessos, usando diretórios temporários, configurações de teste e ambientes isolados. Teste a configuração padrão e a detecção de dependências, incluindo instalação simulada, consentimento, recusa, falha e modo não interativo. Nunca instale pacotes reais nos testes. Cada opção de configuração deverá ter cobertura para seus padrões, valores válidos e inválidos e efeitos relevantes. Nunca modifique configurações reais, serviços, assinaturas, relatórios ou arquivos pessoais do usuário durante testes automatizados. Testes de integração reais e privilegiados deverão ser opcionais, explícitos e isolados; testes manuais em Arch deverão validar integrações reais, permissões, montagens, interrupções e o ciclo de vida do daemon do ClamAV. Ao contribuir, informe o que foi testado e limitações conhecidas.
 
@@ -37,4 +37,4 @@ Não inclua relatórios reais, registros de autenticação, credenciais ou outro
 
 Use mensagens de commit claras, preferencialmente Conventional Commits, como `docs: describe configuration`. Neste ambiente, agentes podem criar commits locais, mas não devem criar branches, workflows nem enviar alterações ao remoto.
 
-O [ambiente Docker](docker/README.md) já possui Dockerfile e runner. Use `scripts/dev.sh build` e `scripts/dev.sh smoke` para preparar e conferir a toolchain. `check` e `run` exigem o pacote Rust, ainda ausente. O build e o smoke test da toolchain foram executados com sucesso em Docker. Os testes do aplicativo dependem da criação do pacote Rust.
+O [ambiente Docker](docker/README.md) já possui Dockerfile e runner. Use `scripts/dev.sh build` e `scripts/dev.sh smoke` para preparar e conferir a toolchain. `check` e `run` executam o pacote Rust mínimo atual. O build e o smoke test da toolchain foram executados com sucesso em Docker. Os testes do aplicativo dependem da criação do pacote Rust.
