@@ -2,7 +2,7 @@
 
 O SimpleSecurity é um projeto de CLI em Rust para reunir verificações de segurança existentes no Linux em um único comando. O foco inicial é o Arch Linux. Ele foi concebido para executar as ferramentas sequencialmente, apresentar seus resultados e salvar um relatório local.
 
-**Estado: implementação inicial.** O binário `security` já oferece ajuda e validação básica de argumentos. As auditorias, configuração, relatórios e integrações ainda estão em desenvolvimento e não estão disponíveis para uso.
+**Estado: implementação inicial.** O binário `security` oferece ajuda, validação de argumentos, perfis, configuração TOML e prévia do plano. As auditorias, relatórios e integrações ainda estão em desenvolvimento e não estão disponíveis para uso.
 
 O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a investigar problemas, mas não comprovam que um sistema esteja seguro ou comprometido.
 
@@ -29,15 +29,25 @@ Estão previstos Linux, um binário compilado em Rust e as ferramentas externas 
 | Comando | Finalidade |
 | --- | --- |
 | `security` | Executar o perfil padrão. |
-| `security --full` | Executar o perfil completo, ampliando o escopo dos arquivos. |
-| `security --network` | Executar verificações de rede e serviços ativos. |
+| `security --full` | Perfil completo planejado, com escopo ampliado. A execução ainda não está implementada. |
+| `security --network` | Perfil planejado de verificações de rede e serviços ativos. A execução ainda não está implementada. |
 | `security --threads 10` | Solicitar paralelismo para o ClamAV, sujeito à capacidade efetiva disponível. |
 | `security --tool clamav --tool lynis` | Selecionar ferramentas. |
 | `security --path /caminho` | Selecionar diretórios para o ClamAV. |
 | `security --report` | Consultar o relatório mais recente. |
 | `security --help` | Consultar opções e exemplos. |
 
-A configuração deverá documentar valores padrão, validação e precedência, sem sobrescrever arquivos de configuração dos aplicativos. As opções disponíveis dependerão do suporte verificado em cada ferramenta; parâmetros arbitrários ou perigosos não serão aceitos. As opções de auditoria abaixo são planejadas e ainda não estão implementadas. No estágio atual, a ajuda funciona com `--help`, `-h` ou sem argumentos; opções desconhecidas são rejeitadas. `--full` poderá incluir arquivos pessoais e outros sistemas de arquivos acessíveis; o escopo efetivo deverá ser mostrado antes da execução.
+A configuração deverá documentar valores padrão, validação e precedência, sem sobrescrever arquivos de configuração dos aplicativos. As opções disponíveis dependerão do suporte verificado em cada ferramenta; parâmetros arbitrários ou perigosos não serão aceitos. A configuração TOML usa `$XDG_CONFIG_HOME/simplesecurity/config.toml`, com fallback para `~/.config/simplesecurity/config.toml`. Use `--config-init` para criar um exemplo, `--config-show` para consultar valores efetivos, `--config-check` para validar e `--config FILE` para selecionar outro arquivo. Argumentos CLI prevalecem sobre a configuração, que prevalece sobre os padrões. `--path` aceita diretórios existentes. `--threads` precisa ser maior que zero. Chaves desconhecidas são rejeitadas.
+
+```bash
+security --config-init
+security --config-show
+security --config-check
+security --network --plan
+security --tool clamav --threads 8 --path /tmp/teste --plan
+```
+
+As opções de auditoria ainda não executam verificações. `--plan` mostra somente a seleção efetiva. `--full` poderá incluir arquivos pessoais e outros sistemas de arquivos acessíveis; o escopo efetivo deverá ser mostrado antes da execução.
 
 ## Resultados e privacidade
 

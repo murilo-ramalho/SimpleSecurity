@@ -1,6 +1,6 @@
 # Decisões para a primeira versão
 
-Estas decisões orientam a implementação do SimpleSecurity em Rust. O aplicativo permanece em planejamento. Comandos e configurações abaixo representam a interface prevista e ainda precisam de testes em Arch Linux.
+Estas decisões orientam a implementação do SimpleSecurity em Rust. O projeto está em implementação inicial e ainda não executa auditorias. Comandos e configurações abaixo representam a interface prevista e ainda precisam de testes em Arch Linux.
 
 ## Perfis e escopo
 

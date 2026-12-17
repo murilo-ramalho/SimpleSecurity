@@ -13,6 +13,6 @@ ENV HOME=/home/developer \
     XDG_STATE_HOME=/tmp/state \
     XDG_CACHE_HOME=/tmp/cache
 # Downloads happen only during image preparation. Lockfile required once code exists.
-RUN if [ -f Cargo.toml ]; then test -f Cargo.lock && cargo fetch --locked; fi
+RUN if [ -f Cargo.toml ]; then cargo generate-lockfile && cargo fetch --locked; fi
 ENTRYPOINT ["bash", "/workspace/docker/entrypoint.sh"]
 CMD ["smoke"]

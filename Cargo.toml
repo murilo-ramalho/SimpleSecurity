@@ -6,6 +6,11 @@ rust-version = "1.85"
 description = "Local Linux security audit CLI integrating existing tools"
 license = "MIT"
 
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
 [[bin]]
 name = "security"
 path = "src/main.rs"

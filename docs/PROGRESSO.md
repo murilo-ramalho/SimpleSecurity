@@ -27,3 +27,10 @@ Foi criado o pacote Rust `simplesecurity` com binário `security`, sem dependên
 Ciclo TDD: os três testes iniciais foram executados antes da implementação e falharam pelas razões esperadas. Após a implementação, foram adicionados dois testes de regressão e toda a suíte passou no Docker descartável. No Docker: `scripts/dev.sh build`, `scripts/dev.sh check`, `scripts/dev.sh run --help` e `scripts/dev.sh run` passaram. O check executou `cargo fmt --check`, `cargo clippy --offline --locked --all-targets -- -D warnings` e `cargo test --offline --locked`. Os cinco testes passaram. O container executou como usuário comum, sem rede, volumes, `.git` ou socket Docker.
 
 Limite atual: ainda não existem comandos de auditoria. Os argumentos e resultados testados cobrem somente a CLI de ajuda inicial. O comportamento de ferramentas, permissões e sistema permanece por implementar e verificar.
+
+
+## Fase 1 concluída: configuração e perfis
+
+Testes escritos primeiro para TOML padrão e inválido, criação sem sobrescrita, permissões privadas, caminho XDG, precedência da CLI, perfis, seleção de ferramentas e diretórios, e validação numérica. Antes da implementação, oito testes falharam em opções e ações de configuração ausentes. O código passou a oferecer configuração TOML, padrões, geração segura, validação, perfis e prévia da seleção.
+
+A suíte ampliada e o Clippy ainda estão em validação no Docker. O executor e as integrações permanecem pendentes.

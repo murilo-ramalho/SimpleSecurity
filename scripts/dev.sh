@@ -3,8 +3,8 @@ set -euo pipefail
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 image=simplesecurity-dev:local
 case "${1:-smoke}" in
-  build|smoke|check|run) action="${1:-smoke}" ;;
-  *) printf 'Usage: scripts/dev.sh [build|smoke|check|run [application arguments]]\n' >&2; exit 2 ;;
+  build|smoke|fmt|check|run) action="${1:-smoke}" ;;
+  *) printf 'Usage: scripts/dev.sh [build|smoke|fmt|check|run [application arguments]]\n' >&2; exit 2 ;;
 esac
 if ! docker info >/dev/null 2>&1; then
   printf 'Docker daemon unavailable or access denied. No host execution performed.\n' >&2
@@ -18,6 +18,20 @@ if [[ "$action" == build ]]; then
   [[ "$digest" == *@sha256:* ]] || { printf 'Missing image digest\n' >&2; exit 1; }
   printf 'Building from %s\n' "$digest"
   docker build --build-arg "BASE_IMAGE=$digest" -f "$project_dir/docker/Dockerfile" -t "$image" "$project_dir"
+  if [[ -f "$project_dir/Cargo.toml" ]]; then
+    lock_container="$(docker create "$image" smoke)"
+    docker cp "$lock_container:/workspace/Cargo.lock" "$project_dir/Cargo.lock"
+    docker container rm "$lock_container" >/dev/null
+  fi
+  exit
+fi
+if [[ "$action" == fmt ]]; then
+  format_container="$(docker create --entrypoint cargo "$image" fmt)"
+  format_cleanup() { docker container rm --force "$format_container" >/dev/null 2>&1 || true; }
+  trap format_cleanup EXIT
+  docker start --attach "$format_container"
+  docker cp "$format_container:/workspace/src/." "$project_dir/src/"
+  docker cp "$format_container:/workspace/tests/." "$project_dir/tests/"
   exit
 fi
 container_name="simplesecurity-dev-$$"

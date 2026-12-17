@@ -1,26 +1,23 @@
 # Desenvolvimento descartável
 
-O ambiente usa Arch Linux e Rust dos repositórios oficiais. Nenhuma ferramenta de auditoria é instalada nesta etapa. O aplicativo ainda não possui Cargo.toml ou testes.
+O ambiente usa Arch Linux e Rust dos repositórios oficiais. Nenhuma ferramenta de auditoria é instalada nesta etapa.
 
 Execute os comandos a partir da raiz do repositório, com acesso a um daemon Docker já configurado.
 
 ```sh
 scripts/dev.sh build
 scripts/dev.sh smoke
+scripts/dev.sh fmt
+scripts/dev.sh check
+scripts/dev.sh run --help
+scripts/dev.sh run --network --plan
 ```
 
 `build` baixa a base, resolve seu digest e imprime a referência imutável usada no Dockerfile. O build pode baixar pacotes e, quando existir um projeto Cargo com lockfile, suas dependências. Para repetir uma base, forneça sua referência por `BASE_IMAGE`. Os pacotes Arch continuam sujeitos ao estado dos mirrors. Essa preparação ainda não garante reprodução idêntica de pacotes entre builds.
 
 `smoke` verifica usuário comum, ausência do socket Docker e do diretório Git, escrita no estado temporário e compilação e execução de um pequeno programa Rust. Não equivale a testes do aplicativo nem a prova completa de isolamento.
 
-Quando a aplicação existir, estes comandos estarão disponíveis.
-
-```sh
-scripts/dev.sh check
-scripts/dev.sh run --help
-```
-
-`check` executa rustfmt, Clippy e testes. `run` executa o binário security com os argumentos fornecidos. Ambos exigem Cargo.toml e Cargo.lock, disponíveis desde a implementação inicial. As dependências precisam estar preparadas na imagem, que deve ser reconstruída após mudanças no código. Nenhum comando executa o aplicativo diretamente no host.
+`fmt` executa rustfmt no container e copia `src` e `tests` formatados de volta ao workspace. `check` executa rustfmt em modo de verificação, Clippy e testes. `run` executa o binário com os argumentos fornecidos. A CLI valida opções e TOML e exibe prévias, sem executar auditorias. Reconstrua a imagem após mudanças em manifestos.
 
 O build, o smoke test e os primeiros testes da aplicação foram validados com Rust e Cargo 1.100.1. O `/tmp` permite executar os binários compilados e continua temporário, com `nosuid` e `nodev`.
 

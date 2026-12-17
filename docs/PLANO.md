@@ -135,7 +135,7 @@ Referências do ambiente estão na [documentação de execução Docker](https:/
 | Fase | Entrega e comprovação no ambiente descartável | Commit local sugerido |
 | --- | --- | --- |
 | 0 | Ambiente Docker, runner local, pacote mínimo e teste inicial. Demonstrar execução sem acesso aos diretórios ou serviços do host. | `build: add disposable development environment` |
-| 1 | CLI, configuração TOML, perfis e validação. Testar cada opção, padrões, precedência e erros. Demonstrar ajuda e configuração efetiva. | `feat: add cli and validated configuration` |
+| 1 concluída | CLI inicial, configuração TOML, perfis e validação. Os 20 testes e a prévia de rede passaram em Docker. | `feat: add cli and validated configuration` |
 | 2 | Executor sequencial, captura, sinais, duração e privilégios simulados. Demonstrar sucesso, erro, processo travado e cancelamento com processos fictícios. | `feat: add sequential process execution` |
 | 3 | Relatórios incrementais e resumo. Demonstrar estados combinados, códigos de saída, cobertura parcial, consulta e relatório preservado após interrupção. | `feat: preserve audit reports and results` |
 | 4 | Dependências e integrações de sistema e rede, uma ferramenta por incremento. Testar ausência, consentimento, recusa e falha de instalação simulada. Demonstrar interpretação conservadora e apontar limitações de systemd e firewall no Docker. | `feat: integrate host and network checks` |

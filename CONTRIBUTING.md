@@ -37,4 +37,4 @@ Não inclua relatórios reais, registros de autenticação, credenciais ou outro
 
 Use mensagens de commit claras, preferencialmente Conventional Commits, como `docs: describe configuration`. Neste ambiente, agentes podem criar commits locais, mas não devem criar branches, workflows nem enviar alterações ao remoto.
 
-O [ambiente Docker](docker/README.md) já possui Dockerfile e runner. Use `scripts/dev.sh build` e `scripts/dev.sh smoke` para preparar e conferir a toolchain. `check` e `run` executam o pacote Rust mínimo atual. O build e o smoke test da toolchain foram executados com sucesso em Docker. Os testes do aplicativo dependem da criação do pacote Rust.
+O [ambiente Docker](docker/README.md) já possui Dockerfile e runner. Use `scripts/dev.sh build` para preparar a imagem, `scripts/dev.sh smoke` para verificar a toolchain, `scripts/dev.sh fmt` para formatar dentro do container e `scripts/dev.sh check` para analisar e testar. `scripts/dev.sh run --help` executa a CLI no container. Docker é obrigatório durante o desenvolvimento.

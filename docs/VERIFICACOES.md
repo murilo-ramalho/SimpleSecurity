@@ -26,7 +26,7 @@ Detecções, avisos e erros têm significados diferentes. Saída de uma ferramen
 
 ## Configuração
 
-Está prevista uma configuração padrão utilizável sem ajustes prévios e uma forma simples de selecionar ferramentas e configurar suas opções suportadas, respeitando a configuração existente de cada aplicativo. O formato, a precedência entre configurações e as opções disponíveis serão documentados e testados quando implementados. O SimpleSecurity não deverá sobrescrever arquivos de configuração do sistema nem aceitar parâmetros arbitrários ou perigosos. Cada opção deverá ter testes automatizados com configurações fictícias em local isolado.
+A configuração TOML usa `$XDG_CONFIG_HOME/simplesecurity/config.toml`, com fallback para `~/.config/simplesecurity/config.toml`. `--config-init` cria um exemplo sem sobrescrever, `--config-show` mostra os valores e `--config-check` valida. A configuração padrão funciona sem arquivo e contém opções das ferramentas, threads e caminhos do ClamAV, exclusões e janela do Journalctl. Argumentos CLI prevalecem sobre valores do usuário, que prevalecem sobre padrões. TOML inválido, chaves desconhecidas e valores numéricos zero são rejeitados. A prévia `--plan` não executa as ferramentas.
 
 ## Escopo da varredura
 
