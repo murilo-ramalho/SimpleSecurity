@@ -1,6 +1,6 @@
 # Decisões para a primeira versão
 
-Estas decisões orientam a implementação do SimpleSecurity em Rust. O projeto está em implementação inicial e ainda não executa auditorias. Comandos e configurações abaixo representam a interface prevista e ainda precisam de testes em Arch Linux.
+Estas decisões orientam a implementação do SimpleSecurity em Rust. O projeto está em implementação inicial; consulte o README e o progresso para distinguir adaptadores já disponíveis das ferramentas pendentes. Comandos e configurações devem ser verificados em Arch Linux antes de declarar suporte completo.
 
 ## Perfis e escopo
 
@@ -12,9 +12,9 @@ O ClamAV verifica `/etc`, `/usr`, `/boot`, `/opt` e `/var/lib/pacman/local` por 
 
 Usar os repositórios oficiais do Arch, sem integração com AUR inicialmente. Mapear ClamAV, FreshClam e sigtool para `clamav`, Rkhunter para `rkhunter`, Lynis para `lynis`, UFW para `ufw`, OpenSnitch para `opensnitch`, SS para `iproute2`, utilitários systemd para `systemd` e Pacman para `pacman`.
 
-Detectar ausências antes da auditoria e apresentar uma oferta agrupada, permitindo selecionar pacotes. Mostrar origem, comando e privilégios, com resposta padrão negativa. A primeira implementação faz isso para UFW, usa os caminhos absolutos `/usr/bin/ufw` e `/usr/bin/pacman`, executa `pacman -S --needed ufw` sem `-Sy` ou `--noconfirm`, e mantém a confirmação do Pacman após a confirmação inicial. A saída do processo de instalação é transmitida ao terminal e armazenada no relatório com estado, duração, PID e código de saída. Não habilita serviços nem altera configurações após instalar. Recusa ou falha registra a verificação como ignorada e torna a cobertura parcial explícita.
+Detectar ausências antes da auditoria e apresentar uma oferta agrupada, permitindo selecionar pacotes. Mostrar origem, comando e privilégios, com resposta padrão negativa. UFW e SS usam caminhos absolutos em `/usr/bin`; quando ausentes, a instalação consentida utiliza `/usr/bin/pacman -S --needed` com os pacotes `ufw` ou `iproute2`, sem `-Sy` ou `--noconfirm`, preservando a confirmação do Pacman. A saída do processo de instalação é transmitida ao terminal e armazenada no relatório com estado, duração, PID e código de saída. Não habilita serviços nem altera configurações após instalar. Recusa ou falha registra a verificação como ignorada e torna a cobertura parcial explícita.
 
-`security --doctor` é somente leitura e procura executáveis no `PATH`, exibindo o caminho ou o pacote Arch associado. Ainda não verifica permissões de auditoria, serviços ou pacotes instalados. Quando a execução das auditorias for integrada, uma dependência ausente deverá gerar oferta explícita de instalação com resposta padrão negativa. `--non-interactive` desativa perguntas e instalações, usando somente privilégios já disponíveis sem interação.
+`security --doctor` é somente leitura e procura executáveis no `PATH`, exibindo o caminho ou o pacote Arch associado. Ainda não verifica permissões de auditoria, serviços ou pacotes instalados. Os adaptadores UFW e SS oferecem instalação consentida para `ufw` e `iproute2`; os demais devem seguir o mesmo fluxo quando forem integrados. `--non-interactive` desativa perguntas e instalações, usando somente privilégios já disponíveis sem interação.
 
 ## Configuração
 
@@ -48,7 +48,7 @@ Registrar estados, PID, início, término, duração, stdout, stderr, retorno e 
 
 O Journalctl consulta 24 horas por padrão e sete dias no perfil completo, sujeito à retenção e permissões existentes. Os relatórios podem conter dados pessoais e exigem revisão antes de compartilhamento. Preservar histórico até remoção explícita.
 
-`--report` exibe o relatório mais recente e está implementado. `--reports` para histórico e `--report --json` para saída estruturada permanecem planejados. O CLI ainda não executa auditorias nem cria relatórios pelo uso normal.
+`--report` exibe o relatório mais recente gerado pelas auditorias UFW ou SS. `--reports` para histórico e `--report --json` para saída estruturada permanecem planejados. O CLI executa atualmente uma ferramenta implementada por invocação; combinar etapas sequencialmente requer o coordenador de auditorias.
 
 | Código | Resultado |
 | --- | --- |
@@ -75,6 +75,7 @@ Planejar interface em português e inglês com detecção do idioma do sistema e
 - [Pacotes oficiais do Arch](https://archlinux.org/packages/)
 - [Manual do UFW no Arch](https://man.archlinux.org/man/ufw.8.en)
 - [UFW no ArchWiki: consulta de estado e limites do relatório](https://wiki.archlinux.org/title/Ufw)
+- [Manual do `ss(8)` no Arch](https://man.archlinux.org/man/ss.8)
 - [Manual do Pacman no Arch](https://man.archlinux.org/man/pacman.8.en)
 - [Manual do `ss(8)`](https://man7.org/linux/man-pages/man8/ss.8.html)
 - [Documentação do systemd: systemctl](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html), [loginctl](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) e [journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html)

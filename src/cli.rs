@@ -183,7 +183,9 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
         && !has_selected_paths
         && cli.threads.is_none()
         && profile == Profile::Default
-        && configured_tools.iter().any(|tool| *tool != Tool::Ufw)
+        && configured_tools
+            .iter()
+            .any(|tool| !matches!(tool, Tool::Ufw | Tool::Ss))
     {
         print!("{}", Cli::command().render_help());
         eprintln!("Audit execution is not implemented yet.");
@@ -197,19 +199,22 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
     }
     let unsupported = tools
         .iter()
-        .filter(|tool| **tool != Tool::Ufw)
+        .filter(|tool| !matches!(tool, Tool::Ufw | Tool::Ss))
         .map(ToString::to_string)
         .collect::<Vec<_>>();
     if !unsupported.is_empty() {
         return Err(format!(
-            "selected checks are not implemented yet: {}; run security --tool ufw for the available audit",
+            "selected checks are not implemented yet: {}",
             unsupported.join(", ")
         ));
+    }
+    if tools.len() != 1 {
+        return Err("currently only one implemented check can run per invocation".into());
     }
     if cli.threads.is_some() || has_selected_paths {
         return Err("--threads and --path currently apply only to the ClamAV check".into());
     }
-    app::run_ufw_audit(&config, profile)
+    app::run_tool_audit(&config, profile, tools[0])
 }
 
 use clap::CommandFactory;

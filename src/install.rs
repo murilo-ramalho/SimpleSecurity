@@ -22,8 +22,12 @@ pub fn confirm_install<R: BufRead, W: Write>(
     ))
 }
 
-pub fn pacman_install_command(pacman: &Path, packages: &[&str]) -> CommandSpec {
-    CommandSpec::new("install dependencies", pacman)
+pub fn pacman_install_command(
+    check_name: impl Into<String>,
+    pacman: &Path,
+    packages: &[&str],
+) -> CommandSpec {
+    CommandSpec::new(check_name, pacman)
         .args(["-S", "--needed"])
         .args(packages.iter().copied())
         .privileged(Privilege::Required)
@@ -53,9 +57,10 @@ mod tests {
 
     #[test]
     fn pacman_install_uses_a_fixed_non_upgrading_argument_list() {
-        let command = pacman_install_command(Path::new("/usr/bin/pacman"), &["ufw"]);
+        let command = pacman_install_command("ufw-install", Path::new("/usr/bin/pacman"), &["ufw"]);
 
         assert_eq!(command.program, Path::new("/usr/bin/pacman"));
+        assert_eq!(command.name, "ufw-install");
         assert_eq!(command.args, ["-S", "--needed", "ufw"]);
         assert_eq!(command.privilege, Privilege::Required);
         assert!(command.interactive_io);
@@ -85,7 +90,7 @@ mod tests {
         fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
         fs::set_permissions(&pacman, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let command = pacman_install_command(&pacman, &["ufw"]);
+        let command = pacman_install_command("ufw-install", &pacman, &["ufw"]);
         let result = Runner::new(&wrapper).run_one(&command, &CancellationToken::new());
 
         assert_eq!(result.status, TaskStatus::Failed);

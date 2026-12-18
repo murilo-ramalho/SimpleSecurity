@@ -80,7 +80,7 @@ fn non_interactive_missing_ufw_skips_check_and_saves_report() {
 }
 
 #[test]
-fn unsupported_selected_tool_prevents_partial_audit() {
+fn multiple_implemented_checks_are_refused_until_sequence_execution_is_available() {
     let temp = TestDir::new();
     let path = temp.bin_dir();
     let config = temp.config();
@@ -99,7 +99,7 @@ fn unsupported_selected_tool_prevents_partial_audit() {
     );
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("not implemented"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("one implemented check"));
     assert!(!temp.path().join("state/simplesecurity/reports").exists());
 }
 
