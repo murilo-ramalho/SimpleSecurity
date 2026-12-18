@@ -186,7 +186,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
         && configured_tools.iter().any(|tool| {
             !matches!(
                 tool,
-                Tool::Ufw | Tool::Opensnitch | Tool::Ss | Tool::Systemctl
+                Tool::Ufw
+                    | Tool::Opensnitch
+                    | Tool::Ss
+                    | Tool::Systemctl
+                    | Tool::Loginctl
+                    | Tool::Journalctl
             )
         })
     {
@@ -205,7 +210,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
         .filter(|tool| {
             !matches!(
                 tool,
-                Tool::Ufw | Tool::Opensnitch | Tool::Ss | Tool::Systemctl
+                Tool::Ufw
+                    | Tool::Opensnitch
+                    | Tool::Ss
+                    | Tool::Systemctl
+                    | Tool::Loginctl
+                    | Tool::Journalctl
             )
         })
         .map(ToString::to_string)

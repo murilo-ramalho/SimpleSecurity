@@ -93,6 +93,8 @@ pub fn run_tools_audit(
         .collect::<Result<Vec<_>, String>>()?;
     let cancellation = CancellationToken::from_process_signals()
         .map_err(|error| format!("cannot install signal handlers: {error}"))?;
+    let journal_window_hours =
+        crate::checks::journalctl::effective_window_hours(profile, config.journalctl.since_hours);
     let store = ReportStore::from_environment()?;
     let mut check_names = Vec::new();
     let mut scopes = Vec::new();
@@ -101,7 +103,13 @@ pub fn run_tools_audit(
             check_names.push(format!("{tool}-install"));
         }
         check_names.push(tool.to_string());
-        scopes.push((*scope).to_owned());
+        scopes.push(if *tool == Tool::Journalctl {
+            format!(
+                "System authentication journal events (auth/authpriv), last {journal_window_hours} hours"
+            )
+        } else {
+            (*scope).to_owned()
+        });
     }
     let mut report = store.create(crate::config::profile_name(profile), scopes, check_names)?;
 
@@ -142,6 +150,11 @@ pub fn run_tools_audit(
             }
             Tool::Ss => crate::checks::ss::sockets_command(program),
             Tool::Systemctl => crate::checks::systemctl::active_services_command(program),
+            Tool::Loginctl => crate::checks::loginctl::sessions_command(program),
+            Tool::Journalctl => crate::checks::journalctl::authentication_events_command(
+                program,
+                journal_window_hours,
+            ),
             _ => return Err(format!("audit is not implemented for {tool}")),
         };
         commands.push(command);
@@ -159,6 +172,8 @@ pub fn run_tools_audit(
                 "opensnitch" => crate::checks::opensnitch::classify_service_status(result),
                 "ss" => crate::checks::ss::classify_sockets(result),
                 "systemctl" => crate::checks::systemctl::classify_active_services(result),
+                "loginctl" => crate::checks::loginctl::classify_sessions(result),
+                "journalctl" => crate::checks::journalctl::classify_authentication_events(result),
                 _ => Vec::new(),
             },
         )?;
@@ -183,6 +198,16 @@ fn tool_details(tool: Tool) -> Result<(&'static str, &'static str, &'static str)
             "systemd",
             "systemctl",
             "active system services reported by systemd",
+        )),
+        Tool::Loginctl => Ok((
+            "systemd",
+            "loginctl",
+            "sessions visible to the systemd login manager",
+        )),
+        Tool::Journalctl => Ok((
+            "systemd",
+            "journalctl",
+            "system authentication and authorization journal entries",
         )),
         _ => Err(format!("audit is not implemented for {tool}")),
     }

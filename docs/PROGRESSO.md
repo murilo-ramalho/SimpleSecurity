@@ -100,3 +100,13 @@ Ciclo TDD: o novo teste do perfil `--network` falhou antes da implementação po
 A demonstração `scripts/dev.sh run --network --non-interactive` terminou com código 2 e um relatório: SS completou; instalações e consultas UFW/OpenSnitch foram ignoradas por falta dos pacotes; Systemctl registrou falha porque o container não tem systemd como PID 1. O resumo foi `threats=0, warnings=0, errors=1, completed=1, skipped=4, interrupted=0`. A documentação do comando e limitações foi atualizada. O manual oficial do systemd e a lista de arquivos do pacote Arch OpenSnitch foram consultados.
 
 Limites: esta execução demonstra a sequência e a persistência parcial, não os serviços/firewall do host. Ainda é necessária uma VM Arch descartável com systemd e os pacotes presentes para verificar unidade ativa/inativa e consulta real do UFW/OpenSnitch.
+
+## Fase 4: Loginctl e Journalctl
+
+Foram integrados `loginctl --no-pager --no-legend list-sessions` e uma consulta do journal do sistema limitada às facilities `auth,authpriv`, com formato `short-iso` e janela `--since`. Loginctl roda sem elevação e registra sessões visíveis sem classificá-las como ameaças. Journalctl usa 24 horas por padrão; `--full` amplia a janela para pelo menos sete dias, respeitando configurações maiores em `[journalctl].since_hours`. Somente o subprocesso de Journalctl solicita privilégios. Eventos do journal são evidências e não viram achados automaticamente.
+
+Ciclo TDD: `tests/cli_auth.rs` foi escrito primeiro e falhou quando Loginctl e Journalctl ainda não eram aceitos pela CLI. Após os adaptadores, os testes cobriram os argumentos fixos e privilégio, janela padrão e personalizada, mínimo do perfil completo, registro sem classificação automática e relatório da CLI. `scripts/dev.sh fmt`, `scripts/dev.sh build` e `scripts/dev.sh check` passaram em Docker descartável. O check aprovou rustfmt, Clippy com warnings negados e 84 testes automatizados.
+
+A demonstração controlada `scripts/dev.sh run --tool loginctl --tool journalctl --non-interactive` salvou relatório e retornou código 2: Loginctl falhou porque o container não executa systemd como PID 1; Journalctl não conseguiu elevar privilégios porque o container bloqueia ganho de privilégios. O relatório registrou ambas as falhas sem apagar resultados e sem acesso a sessões ou logs do host. `git diff --check` foi verificado.
+
+Limites: a execução confirma o tratamento de falhas e a persistência no container, não a leitura de sessões/logs reais de um Arch instalado. A consulta depende de systemd-logind, facilities presentes, retenção do journal e acesso administrativo disponível. As opções `list-sessions`, `--facility`, `--since`, `--system` e `--no-pager` foram conferidas nos manuais oficiais do systemd e do Arch.

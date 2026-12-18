@@ -2,7 +2,7 @@
 
 O SimpleSecurity é um projeto de CLI em Rust para reunir verificações de segurança existentes no Linux em um único comando. O foco inicial é o Arch Linux. Ele foi concebido para executar as ferramentas sequencialmente, apresentar seus resultados e salvar um relatório local.
 
-**Estado: implementação inicial.** O binário `security` oferece ajuda, configuração TOML, prévia do plano, consulta ao último relatório com `--report`, diagnóstico de dependências com `--doctor` e auditorias de UFW, OpenSnitch, SS e Systemctl. Essas verificações podem ser selecionadas em sequência e registradas em um único relatório. As demais ferramentas ainda não estão integradas.
+**Estado: implementação inicial.** O binário `security` oferece ajuda, configuração TOML, prévia do plano, consulta ao último relatório com `--report`, diagnóstico de dependências com `--doctor` e auditorias de UFW, OpenSnitch, SS, Systemctl, Loginctl e Journalctl. Essas verificações podem ser selecionadas em sequência e registradas em um único relatório. As demais ferramentas ainda não estão integradas.
 
 O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a investigar problemas, mas não comprovam que um sistema esteja seguro ou comprometido.
 
@@ -38,6 +38,8 @@ O suporte inicial é direcionado ao Arch Linux. UFW e SS identificam suas depend
 | `security --tool ss --tool ufw` | Executar SS e depois UFW, em um relatório; a ordem dos argumentos define a ordem das etapas. |
 | `security --tool opensnitch` | Consultar o estado da unidade `opensnitchd.service`; não valida as regras de saída. |
 | `security --tool systemctl` | Registrar os serviços de sistema ativos segundo systemd. |
+| `security --tool loginctl` | Registrar as sessões visíveis ao systemd-logind. |
+| `security --tool journalctl` | Registrar eventos `auth` e `authpriv` do journal, na janela configurada. |
 | `security --doctor` | Verificar executáveis das ferramentas habilitadas e mostrar pacotes Arch conhecidos. É somente leitura. |
 | `security --doctor --network` | Verificar apenas dependências do perfil de rede. |
 | `security --path /caminho` | Selecionar diretórios para o ClamAV. |
@@ -60,6 +62,8 @@ security --tool clamav --threads 8 --path /tmp/teste --plan
 `security --tool ss` executa `/usr/bin/ss -H -a -n -t -u -p` como usuário comum. Ele registra sockets TCP e UDP em escuta ou em outros estados, com portas numéricas e processos quando o kernel permite mostrá-los ao usuário. Uma porta ou conexão não é classificada automaticamente como ameaça. Se `ss` estiver ausente, a instalação de `iproute2` só é proposta em terminal interativo e após confirmação explícita. As ferramentas implementadas podem ser combinadas repetindo `--tool`; o CLI executa as etapas sequencialmente, na ordem selecionada, e salva um relatório único. Uma dependência ausente ou instalação recusada é registrada como ignorada, e verificações posteriores ainda podem rodar. Seleções que incluam ferramentas ainda não implementadas são recusadas antes da auditoria.
 
 OpenSnitch é consultado com `systemctl show` para a unidade `opensnitchd.service`. Estado inativo ou unidade ausente gera aviso; serviço ativo não comprova que as regras de saída estejam corretas nem que o firewall esteja efetivamente filtrando conexões. A lista de serviços usa `systemctl --no-pager --no-legend --plain --type=service --state=active list-units`, sem elevação, e não classifica serviços ativos como ameaça. Se systemd não estiver em execução ou acessível, a falha é registrada no relatório.
+
+Loginctl usa `loginctl --no-pager --no-legend list-sessions`; uma sessão listada é evidência para revisão, não um achado automático. Journalctl consulta somente o journal do sistema com `--facility=auth,authpriv` e `--since="N hours ago"`. A janela padrão é 24 horas e pode ser alterada em `[journalctl].since_hours`; no perfil `--full`, a janela tem pelo menos sete dias. O subprocesso Journalctl solicita privilégios para tentar ler o journal completo; se a elevação não estiver disponível, o erro fica no relatório. A consulta pode conter dados pessoais e não inclui eventos que não tenham essas facilities, dados retidos fora da janela ou registros inacessíveis.
 
 `--doctor` apenas procura executáveis no `PATH` e apresenta o pacote Arch associado; não verifica permissões necessárias para auditorias, estado de serviços nem instala pacotes. `--plan` mostra somente a seleção efetiva. `--network` executa UFW, OpenSnitch, SS e Systemctl na ordem do perfil; uma ferramenta ausente pode ser ignorada e a cobertura fica parcial. `--full` ainda contém ferramentas pendentes e não pode ser executado. `--report` é uma ação isolada e não pode ser combinada com opções de auditoria ou configuração.
 

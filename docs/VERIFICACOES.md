@@ -1,6 +1,6 @@
 # Verificações e interpretação
 
-Este guia separa comportamento implementado do planejado. `security --doctor` implementa a busca local de executáveis selecionados no `PATH` e mostra nomes de pacotes Arch conhecidos. `security --tool ufw` consulta o estado do UFW e `security --tool ss` registra sockets e conexões visíveis ao usuário; ambos salvam relatório. As outras ferramentas e verificações de permissões seguem pendentes.
+Este guia separa comportamento implementado do planejado. `security --doctor` implementa a busca local de executáveis selecionados no `PATH` e mostra nomes de pacotes Arch conhecidos. UFW, OpenSnitch, SS, Systemctl, Loginctl e Journalctl podem ser executados pelo coordenador e salvam evidências em relatório. A cobertura em sistema Arch instalado ainda precisa ser confirmada em ambiente isolado.
 
 ## Princípios
 
@@ -23,8 +23,8 @@ Detecções, avisos e erros têm significados diferentes. Saída de uma ferramen
 | OpenSnitch | Implementado: `systemctl show --property=LoadState --property=ActiveState --value opensnitchd.service`. Estado ativo não gera achados; unidade ausente ou inativa gera aviso. | Usa a unidade `opensnitchd.service` do pacote Arch `opensnitch`. Não consulta as regras, não comprova filtragem de conexões e roda sem elevação. A consulta real do serviço requer systemd em execução. |
 | SS | Implementado por `security --tool ss` com `/usr/bin/ss -H -a -n -t -u -p`. Salva sockets TCP/UDP e conexões visíveis ao usuário no relatório, sem classificar portas como ameaças. | Executa como usuário comum. `-a` inclui sockets em escuta e não escuta; `-n` mantém portas numéricas; `-p` mostra processos quando visíveis. Se ausente, oferece `iproute2` com consentimento interativo. |
 | Systemctl | Implementado: `systemctl --no-pager --no-legend --plain --type=service --state=active list-units`. A saída completa é salva como evidência e nenhum serviço ativo é automaticamente classificado como suspeito. | Executa sem elevação. A consulta falha e fica registrada se o gerenciador systemd não estiver ativo ou acessível; Docker não comprova a lista real do host. |
-| Loginctl | Listar sessões disponíveis. | A visibilidade depende do ambiente e das permissões. Uma sessão desconhecida precisa de investigação. |
-| Journalctl | Consultar registros de autenticação em uma janela a definir. | Acesso e conteúdo variam conforme permissões e configuração. A ausência de eventos não comprova ausência de incidentes. |
+| Loginctl | Implementado por `loginctl --no-pager --no-legend list-sessions`; registra as sessões visíveis sem classificar sessões como ameaças. | Executa sem elevação. A visibilidade depende do systemd-logind e do ambiente. Sem systemd ativo, a falha é registrada; o container descartável não representa as sessões do host. |
+| Journalctl | Implementado para consultar o journal do sistema com `journalctl --no-pager --system --output=short-iso --facility=auth,authpriv --since="N hours ago"`. Por padrão, N é 24; em `--full`, é no mínimo 168 horas (sete dias). `[journalctl].since_hours` aceita a janela configurada, e valores maiores são preservados também em `--full`. Eventos são evidências e não geram achados automaticamente. | O subprocesso solicita elevação para tentar ler o journal completo; a aplicação permanece como usuário comum. A leitura depende do mecanismo de privilégio, permissões, facilities registradas e retenção. Ausência de eventos não comprova ausência de incidentes. Registros podem conter dados pessoais. |
 
 ## Configuração
 
