@@ -10,7 +10,7 @@ O ClamAV verifica `/etc`, `/usr`, `/boot`, `/opt` e `/var/lib/pacman/local` por 
 
 ## Dependências
 
-Usar os repositórios oficiais do Arch, sem integração com AUR inicialmente. Mapear ClamAV, FreshClam e sigtool para `clamav`, Rkhunter para `rkhunter`, Lynis para `lynis`, UFW para `ufw`, OpenSnitch para `opensnitch`, SS para `iproute2`, utilitários systemd para `systemd` e Pacman para `pacman`.
+Usar os repositórios oficiais do Arch, sem integração com AUR inicialmente. Mapear ClamAV, FreshClam e sigtool para `clamav`, Rkhunter para `rkhunter`, Lynis para `lynis`, UFW para `ufw`, OpenSnitch para `opensnitch`, SS para `iproute2`, utilitários systemd para `systemd` e Pacman para `pacman`. O adaptador OpenSnitch consulta somente `opensnitchd.service` com `systemctl`; serviço ativo não atesta o estado das regras ou a eficácia do filtro.
 
 Detectar ausências antes da auditoria e apresentar uma oferta agrupada, permitindo selecionar pacotes. Mostrar origem, comando e privilégios, com resposta padrão negativa. UFW e SS usam caminhos absolutos em `/usr/bin`; quando ausentes, a instalação consentida utiliza `/usr/bin/pacman -S --needed` com os pacotes `ufw` ou `iproute2`, sem `-Sy` ou `--noconfirm`, preservando a confirmação do Pacman. A saída do processo de instalação é transmitida ao terminal e armazenada no relatório com estado, duração, PID e código de saída. Não habilita serviços nem altera configurações após instalar. Recusa ou falha registra a verificação como ignorada e torna a cobertura parcial explícita.
 
@@ -48,7 +48,7 @@ Registrar estados, PID, início, término, duração, stdout, stderr, retorno e 
 
 O Journalctl consulta 24 horas por padrão e sete dias no perfil completo, sujeito à retenção e permissões existentes. Os relatórios podem conter dados pessoais e exigem revisão antes de compartilhamento. Preservar histórico até remoção explícita.
 
-`--report` exibe o relatório mais recente gerado pelas auditorias implementadas. `--reports` para histórico e `--report --json` para saída estruturada permanecem planejados. UFW e SS podem ser selecionados juntos repetindo `--tool`; são executados sequencialmente na ordem selecionada e usam um relatório. Dependências ausentes ou instalações recusadas são marcadas como ignoradas, sem impedir as verificações independentes seguintes. Ferramentas pendentes continuam rejeitadas antes da criação do relatório.
+`--report` exibe o relatório mais recente gerado pelas auditorias implementadas. `--reports` para histórico e `--report --json` para saída estruturada permanecem planejados. Ferramentas implementadas podem ser selecionadas juntas repetindo `--tool`; são executadas sequencialmente na ordem selecionada e usam um relatório. Dependências ausentes ou instalações recusadas são marcadas como ignoradas, sem impedir as verificações independentes seguintes. Ferramentas pendentes continuam rejeitadas antes da criação do relatório. O perfil `--network` inclui UFW, OpenSnitch, SS e Systemctl.
 
 | Código | Resultado |
 | --- | --- |

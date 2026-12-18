@@ -130,7 +130,18 @@ pub fn run_tools_audit(
         println!("Checking {check_name}...");
         let command = match tool {
             Tool::Ufw => crate::checks::ufw::status_command(program),
+            Tool::Opensnitch => {
+                let Some(systemctl) = arch_binary("systemctl") else {
+                    report.skip_check(
+                        &check_name,
+                        "systemctl is unavailable; cannot query the OpenSnitch service",
+                    )?;
+                    continue;
+                };
+                crate::checks::opensnitch::service_status_command(systemctl)
+            }
             Tool::Ss => crate::checks::ss::sockets_command(program),
+            Tool::Systemctl => crate::checks::systemctl::active_services_command(program),
             _ => return Err(format!("audit is not implemented for {tool}")),
         };
         commands.push(command);
@@ -145,7 +156,9 @@ pub fn run_tools_audit(
             &cancellation,
             |result| match result.name.as_str() {
                 "ufw" => crate::checks::ufw::classify_status(result),
+                "opensnitch" => crate::checks::opensnitch::classify_service_status(result),
                 "ss" => crate::checks::ss::classify_sockets(result),
+                "systemctl" => crate::checks::systemctl::classify_active_services(result),
                 _ => Vec::new(),
             },
         )?;
@@ -156,10 +169,20 @@ pub fn run_tools_audit(
 fn tool_details(tool: Tool) -> Result<(&'static str, &'static str, &'static str), String> {
     match tool {
         Tool::Ufw => Ok(("ufw", "ufw", "UFW status and UFW-managed rules")),
+        Tool::Opensnitch => Ok((
+            "opensnitch",
+            "opensnitchd",
+            "OpenSnitch daemon service state; this does not validate firewall rules",
+        )),
         Tool::Ss => Ok((
             "iproute2",
             "ss",
             "TCP and UDP sockets, listeners, and connections visible to this user",
+        )),
+        Tool::Systemctl => Ok((
+            "systemd",
+            "systemctl",
+            "active system services reported by systemd",
         )),
         _ => Err(format!("audit is not implemented for {tool}")),
     }

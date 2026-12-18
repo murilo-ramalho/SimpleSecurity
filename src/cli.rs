@@ -183,9 +183,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
         && !has_selected_paths
         && cli.threads.is_none()
         && profile == Profile::Default
-        && configured_tools
-            .iter()
-            .any(|tool| !matches!(tool, Tool::Ufw | Tool::Ss))
+        && configured_tools.iter().any(|tool| {
+            !matches!(
+                tool,
+                Tool::Ufw | Tool::Opensnitch | Tool::Ss | Tool::Systemctl
+            )
+        })
     {
         print!("{}", Cli::command().render_help());
         eprintln!("Audit execution is not implemented yet.");
@@ -199,7 +202,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
     }
     let unsupported = tools
         .iter()
-        .filter(|tool| !matches!(tool, Tool::Ufw | Tool::Ss))
+        .filter(|tool| {
+            !matches!(
+                tool,
+                Tool::Ufw | Tool::Opensnitch | Tool::Ss | Tool::Systemctl
+            )
+        })
         .map(ToString::to_string)
         .collect::<Vec<_>>();
     if !unsupported.is_empty() {

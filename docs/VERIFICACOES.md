@@ -6,7 +6,7 @@ Este guia separa comportamento implementado do planejado. `security --doctor` im
 
 As ferramentas deverão ser executadas sequencialmente. O ClamAV poderá usar processamento paralelo internamente. A instalação de dependências exige consentimento explícito; se recusada, indisponível ou em modo não interativo, a etapa será registrada. UFW e SS já seguem esse fluxo para `ufw` e `iproute2`. A aplicação também deverá registrar acesso negado, falha e cobertura parcial. Apenas subprocessos que precisem de privilégios deverão solicitá-los.
 
-As verificações já implementadas podem ser selecionadas em sequência com `security --tool ss --tool ufw`. A ordem repetida de `--tool` é a ordem executada. Todas as etapas ficam em um relatório; se uma dependência for ignorada, as verificações restantes ainda são tentadas. Selecionar uma ferramenta pendente encerra a validação antes de iniciar a auditoria. Isso não torna `--network` executável, pois OpenSnitch e Systemctl ainda não têm adaptadores.
+As verificações já implementadas podem ser selecionadas em sequência com `--tool`; a ordem das opções é preservada e todas as etapas ficam em um relatório. Se uma dependência for ignorada, as verificações restantes ainda são tentadas. OpenSnitch e Systemctl agora têm adaptadores e `security --network` tenta executar o perfil de rede completo. O container de desenvolvimento não tem UFW/OpenSnitch nem systemd ativo, então esse ambiente comprova somente saídas parciais e falhas controladas.
 
 Detecções, avisos e erros têm significados diferentes. Saída de uma ferramenta é evidência para investigação, não diagnóstico automático de invasão. Uma etapa sem acesso a todos os dados necessários não deve ser apresentada como aprovada.
 
@@ -20,9 +20,9 @@ Detecções, avisos e erros têm significados diferentes. Saída de uma ferramen
 | Lynis | Auditar configurações e apresentar avisos e sugestões. | Algumas verificações precisam de privilégios; sugestões dependem do contexto do sistema. |
 | Pacman | Verificar arquivos pertencentes aos pacotes instalados, incluindo propriedades disponíveis. | Alterações e ausências podem ser legítimas; a verificação não prova integridade completa. |
 | UFW | Implementado por `security --tool ufw` com `/usr/bin/ufw status verbose`; o resultado é salvo no relatório. Estado inativo gera aviso, nunca ameaça. | Executa o binário absoluto com privilégios, sem resolver ferramentas elevadas pelo `PATH`. Se o binário faltar, solicita confirmação antes de oferecer `/usr/bin/pacman -S --needed ufw`. A saída do Pacman também é transmitida ao terminal e gravada com duração, PID e código de saída. A consulta cobre regras gerenciadas pelo UFW e não revela toda configuração de firewall. `--non-interactive` registra instalação e consulta como ignoradas se o pacote faltar. |
-| OpenSnitch | Consultar o estado do serviço de firewall de saída instalado. | O nome do serviço depende do pacote. Serviço ativo não comprova cobertura ou eficácia das regras. |
+| OpenSnitch | Implementado: `systemctl show --property=LoadState --property=ActiveState --value opensnitchd.service`. Estado ativo não gera achados; unidade ausente ou inativa gera aviso. | Usa a unidade `opensnitchd.service` do pacote Arch `opensnitch`. Não consulta as regras, não comprova filtragem de conexões e roda sem elevação. A consulta real do serviço requer systemd em execução. |
 | SS | Implementado por `security --tool ss` com `/usr/bin/ss -H -a -n -t -u -p`. Salva sockets TCP/UDP e conexões visíveis ao usuário no relatório, sem classificar portas como ameaças. | Executa como usuário comum. `-a` inclui sockets em escuta e não escuta; `-n` mantém portas numéricas; `-p` mostra processos quando visíveis. Se ausente, oferece `iproute2` com consentimento interativo. |
-| Systemctl | Listar serviços ativos. | A disponibilidade depende do systemd e das permissões. Serviço ativo não é automaticamente malicioso. |
+| Systemctl | Implementado: `systemctl --no-pager --no-legend --plain --type=service --state=active list-units`. A saída completa é salva como evidência e nenhum serviço ativo é automaticamente classificado como suspeito. | Executa sem elevação. A consulta falha e fica registrada se o gerenciador systemd não estiver ativo ou acessível; Docker não comprova a lista real do host. |
 | Loginctl | Listar sessões disponíveis. | A visibilidade depende do ambiente e das permissões. Uma sessão desconhecida precisa de investigação. |
 | Journalctl | Consultar registros de autenticação em uma janela a definir. | Acesso e conteúdo variam conforme permissões e configuração. A ausência de eventos não comprova ausência de incidentes. |
 
@@ -31,6 +31,8 @@ Detecções, avisos e erros têm significados diferentes. Saída de uma ferramen
 A configuração TOML usa `$XDG_CONFIG_HOME/simplesecurity/config.toml`, com fallback para `~/.config/simplesecurity/config.toml`. `--config-init` cria um exemplo sem sobrescrever, `--config-show` mostra os valores e `--config-check` valida. A configuração padrão funciona sem arquivo e contém opções das ferramentas, threads e caminhos do ClamAV, exclusões e janela do Journalctl. Argumentos CLI prevalecem sobre valores do usuário, que prevalecem sobre padrões. TOML inválido, chaves desconhecidas e valores numéricos zero são rejeitados. A prévia `--plan` não executa as ferramentas.
 
 `security --doctor` respeita a seleção por `--tool`, os aplicativos habilitados na configuração e o perfil (`--network` ou `--full`). Ele procura os executáveis correspondentes no `PATH`, exige permissão de execução em Linux e informa o caminho encontrado. Para ausências, mostra o pacote Arch associado e um comando manual sugerido. O comando é somente diagnóstico: não testa permissões de auditoria, estado de serviços nem instala pacotes. Nas auditorias UFW e SS, a oferta de instalação usa resposta padrão negativa; em modo não interativo, não pergunta nem instala.
+
+`security --network` seleciona UFW, OpenSnitch, SS e Systemctl. O perfil mantém essa ordem e gera um único relatório; ferramentas ausentes são registradas como ignoradas, sem interromper as verificações independentes. O status de OpenSnitch é apenas o estado de sua unidade systemd, não uma validação de regras de saída.
 
 ## Escopo da varredura
 
@@ -62,6 +64,7 @@ O modelo de relatório registra escopo, resultados, stdout/stderr, falhas e limi
 - [Manual do Rkhunter](https://man.archlinux.org/man/rkhunter.8)
 - [Documentação do Lynis](https://cisofy.com/documentation/lynis/)
 - [Documentação oficial do OpenSnitch](https://github.com/evilsocket/opensnitch/wiki)
+- [Lista de arquivos do pacote OpenSnitch no Arch](https://archlinux.org/packages/extra/x86_64/opensnitch/files/) (confirma `opensnitchd` e `opensnitchd.service`)
 
 Os comandos devem ser validados em manuais oficiais para as versões suportadas antes de implementar as auditorias. O catálogo do `--doctor` consulta executáveis como `freshclam`, `clamd` e `clamdscan` do pacote `clamav`, `opensnitchd` do pacote `opensnitch`, `ss` do pacote `iproute2` e `systemctl`, `loginctl` e `journalctl` do pacote `systemd`. O pacote Arch e o manual confirmam a disponibilidade dos binários; não garantem que serviços estejam ativos.
 
