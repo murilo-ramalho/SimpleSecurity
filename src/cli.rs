@@ -7,7 +7,7 @@ use crate::{
 };
 use simplesecurity::report::ReportStore;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, ValueEnum)]
 pub enum Tool {
     Freshclam,
     Clamav,
@@ -208,13 +208,10 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
             unsupported.join(", ")
         ));
     }
-    if tools.len() != 1 {
-        return Err("currently only one implemented check can run per invocation".into());
-    }
     if cli.threads.is_some() || has_selected_paths {
         return Err("--threads and --path currently apply only to the ClamAV check".into());
     }
-    app::run_tool_audit(&config, profile, tools[0])
+    app::run_tools_audit(&config, profile, &tools)
 }
 
 use clap::CommandFactory;

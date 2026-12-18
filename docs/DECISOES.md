@@ -48,7 +48,7 @@ Registrar estados, PID, início, término, duração, stdout, stderr, retorno e 
 
 O Journalctl consulta 24 horas por padrão e sete dias no perfil completo, sujeito à retenção e permissões existentes. Os relatórios podem conter dados pessoais e exigem revisão antes de compartilhamento. Preservar histórico até remoção explícita.
 
-`--report` exibe o relatório mais recente gerado pelas auditorias UFW ou SS. `--reports` para histórico e `--report --json` para saída estruturada permanecem planejados. O CLI executa atualmente uma ferramenta implementada por invocação; combinar etapas sequencialmente requer o coordenador de auditorias.
+`--report` exibe o relatório mais recente gerado pelas auditorias implementadas. `--reports` para histórico e `--report --json` para saída estruturada permanecem planejados. UFW e SS podem ser selecionados juntos repetindo `--tool`; são executados sequencialmente na ordem selecionada e usam um relatório. Dependências ausentes ou instalações recusadas são marcadas como ignoradas, sem impedir as verificações independentes seguintes. Ferramentas pendentes continuam rejeitadas antes da criação do relatório.
 
 | Código | Resultado |
 | --- | --- |

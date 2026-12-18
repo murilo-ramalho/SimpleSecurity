@@ -2,7 +2,7 @@
 
 O SimpleSecurity é um projeto de CLI em Rust para reunir verificações de segurança existentes no Linux em um único comando. O foco inicial é o Arch Linux. Ele foi concebido para executar as ferramentas sequencialmente, apresentar seus resultados e salvar um relatório local.
 
-**Estado: implementação inicial.** O binário `security` oferece ajuda, configuração TOML, prévia do plano, consulta ao último relatório com `--report`, diagnóstico de dependências com `--doctor` e auditorias individuais de UFW e SS. As demais ferramentas ainda não estão integradas; a CLI executa uma ferramenta por chamada até o coordenador sequencial estar pronto.
+**Estado: implementação inicial.** O binário `security` oferece ajuda, configuração TOML, prévia do plano, consulta ao último relatório com `--report`, diagnóstico de dependências com `--doctor` e auditorias de UFW e SS. É possível selecionar ambas na mesma chamada; elas são executadas na ordem informada e registradas em um único relatório. As demais ferramentas ainda não estão integradas.
 
 O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a investigar problemas, mas não comprovam que um sistema esteja seguro ou comprometido.
 
@@ -35,6 +35,7 @@ O suporte inicial é direcionado ao Arch Linux. UFW e SS identificam suas depend
 | `security --tool clamav --tool lynis --plan` | Pré-visualizar seleção; as auditorias dessas ferramentas ainda não estão disponíveis. |
 | `security --tool ufw` | Consultar o estado e as regras gerenciadas pelo UFW; gera relatório. |
 | `security --tool ss` | Registrar sockets TCP/UDP, portas em escuta e conexões visíveis ao usuário; gera relatório. |
+| `security --tool ss --tool ufw` | Executar SS e depois UFW, em um relatório; a ordem dos argumentos define a ordem das etapas. |
 | `security --doctor` | Verificar executáveis das ferramentas habilitadas e mostrar pacotes Arch conhecidos. É somente leitura. |
 | `security --doctor --network` | Verificar apenas dependências do perfil de rede. |
 | `security --path /caminho` | Selecionar diretórios para o ClamAV. |
@@ -54,7 +55,7 @@ security --tool clamav --threads 8 --path /tmp/teste --plan
 
 `security --tool ufw` executa `/usr/bin/ufw status verbose` no subprocesso com privilégios e salva o resultado em relatório local. O caminho absoluto evita executar um binário que apenas tenha sido colocado antes no `PATH`. Se o UFW estiver ausente, oferece instalar o pacote `ufw` quando houver terminal interativo; a resposta padrão é não. A instalação usa `/usr/bin/pacman -S --needed` e preserva a confirmação do próprio Pacman. A saída da instalação é transmitida ao terminal e salva no relatório junto com estado, duração, PID e código de saída. `--non-interactive` não instala e registra as etapas de instalação e verificação como ignoradas. O estado inativo é um aviso, não uma ameaça; o relatório do UFW cobre somente regras gerenciadas pelo próprio UFW.
 
-`security --tool ss` executa `/usr/bin/ss -H -a -n -t -u -p` como usuário comum. Ele registra sockets TCP e UDP em escuta ou em outros estados, com portas numéricas e processos quando o kernel permite mostrá-los ao usuário. Uma porta ou conexão não é classificada automaticamente como ameaça. Se `ss` estiver ausente, a instalação de `iproute2` só é proposta em terminal interativo e após confirmação explícita. Cada execução aceita uma ferramenta implementada; combinações de UFW e SS ainda são recusadas até o coordenador sequencial de múltiplas verificações estar pronto.
+`security --tool ss` executa `/usr/bin/ss -H -a -n -t -u -p` como usuário comum. Ele registra sockets TCP e UDP em escuta ou em outros estados, com portas numéricas e processos quando o kernel permite mostrá-los ao usuário. Uma porta ou conexão não é classificada automaticamente como ameaça. Se `ss` estiver ausente, a instalação de `iproute2` só é proposta em terminal interativo e após confirmação explícita. UFW e SS podem ser combinados repetindo `--tool`; o CLI executa as etapas sequencialmente, na ordem selecionada, e salva um relatório único. Uma dependência ausente ou instalação recusada é registrada como ignorada, e verificações posteriores ainda podem rodar. Seleções que incluam ferramentas ainda não implementadas são recusadas antes da auditoria. O perfil `--network` segue indisponível enquanto incluir integrações pendentes.
 
 As demais auditorias ainda não executam verificações. `--doctor` apenas procura executáveis no `PATH` e apresenta o pacote Arch associado; não verifica permissões necessárias para auditorias, estado de serviços nem instala pacotes. `--plan` mostra somente a seleção efetiva. `--network` e `--full` ainda incluem ferramentas pendentes e não podem ser executados como auditorias parciais. `--report` é uma ação isolada e não pode ser combinada com opções de auditoria ou configuração.
 

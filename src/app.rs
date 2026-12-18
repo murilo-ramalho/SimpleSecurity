@@ -62,74 +62,107 @@ pub fn selected_tools(config: &Config, profile: Profile, selected: &[Tool]) -> V
     }
 }
 
-pub fn run_tool_audit(config: &Config, profile: Profile, tool: Tool) -> Result<ExitCode, String> {
+pub fn run_tools_audit(
+    config: &Config,
+    profile: Profile,
+    tools: &[Tool],
+) -> Result<ExitCode, String> {
     if unsafe { libc::geteuid() } == 0 {
         return Err(
             "run security as a regular user; privileges are requested for individual checks".into(),
         );
     }
+    if tools.is_empty() {
+        return Err("no audit tools were selected".into());
+    }
 
-    let check_name = tool.to_string();
-    let install_name = format!("{check_name}-install");
-    let (package_name, scope) = match tool {
-        Tool::Ufw => ("ufw", "UFW status and UFW-managed rules"),
-        Tool::Ss => (
-            "iproute2",
-            "TCP and UDP sockets, listeners, and connections visible to this user",
-        ),
-        _ => return Err(format!("audit is not implemented for {tool}")),
-    };
-    let executable_name = match tool {
-        Tool::Ufw => "ufw",
-        Tool::Ss => "ss",
-        _ => return Err(format!("audit is not implemented for {tool}")),
-    };
-    let initial_program = arch_binary(executable_name);
+    let mut unique_tools = std::collections::HashSet::new();
+    for tool in tools {
+        if !unique_tools.insert(*tool) {
+            return Err(format!("audit tool selected more than once: {tool}"));
+        }
+        tool_details(*tool)?;
+    }
+
+    let details = tools
+        .iter()
+        .map(|tool| {
+            let (package, executable, scope) = tool_details(*tool)?;
+            Ok((*tool, package, executable, scope, arch_binary(executable)))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let cancellation = CancellationToken::from_process_signals()
         .map_err(|error| format!("cannot install signal handlers: {error}"))?;
     let store = ReportStore::from_environment()?;
-    let check_names = if initial_program.is_some() {
-        vec![check_name.as_str()]
-    } else {
-        vec![install_name.as_str(), check_name.as_str()]
-    };
-    let mut report = store.create(
-        crate::config::profile_name(profile),
-        vec![scope.into()],
-        check_names,
-    )?;
-    let prepared = prepare_dependency(
-        config,
-        &mut report,
-        &cancellation,
-        tool,
-        package_name,
-        &install_name,
-        initial_program,
-    )?;
-    let program = match prepared {
-        DependencyState::Ready(program) => program,
-        DependencyState::Skipped(reason) => {
-            report.skip_check(&check_name, reason)?;
-            report.complete()?;
-            return finish_report(&report, &store);
+    let mut check_names = Vec::new();
+    let mut scopes = Vec::new();
+    for (tool, _, _, scope, program) in &details {
+        if program.is_none() {
+            check_names.push(format!("{tool}-install"));
         }
-        DependencyState::Interrupted => return finish_report(&report, &store),
-    };
+        check_names.push(tool.to_string());
+        scopes.push((*scope).to_owned());
+    }
+    let mut report = store.create(crate::config::profile_name(profile), scopes, check_names)?;
 
-    println!("Checking {check_name}...");
-    let command = match tool {
-        Tool::Ufw => crate::checks::ufw::status_command(program),
-        Tool::Ss => crate::checks::ss::sockets_command(program),
-        _ => return Err(format!("audit is not implemented for {tool}")),
-    };
-    let classify = match tool {
-        Tool::Ufw => crate::checks::ufw::classify_status,
-        Tool::Ss => crate::checks::ss::classify_sockets,
-        _ => return Err(format!("audit is not implemented for {tool}")),
-    };
-    report.execute_sequence(&Runner::default(), &[command], &cancellation, classify)?;
+    let mut commands = Vec::new();
+    for (tool, package, _, _, initial_program) in details {
+        let check_name = tool.to_string();
+        let install_name = format!("{check_name}-install");
+        let prepared = prepare_dependency(
+            config,
+            &mut report,
+            &cancellation,
+            tool,
+            package,
+            &install_name,
+            initial_program,
+        )?;
+        let program = match prepared {
+            DependencyState::Ready(program) => program,
+            DependencyState::Skipped(reason) => {
+                report.skip_check(&check_name, reason)?;
+                continue;
+            }
+            DependencyState::Interrupted => return finish_report(&report, &store),
+        };
+
+        println!("Checking {check_name}...");
+        let command = match tool {
+            Tool::Ufw => crate::checks::ufw::status_command(program),
+            Tool::Ss => crate::checks::ss::sockets_command(program),
+            _ => return Err(format!("audit is not implemented for {tool}")),
+        };
+        commands.push(command);
+    }
+
+    if commands.is_empty() {
+        report.complete()?;
+    } else {
+        report.execute_sequence(
+            &Runner::default(),
+            &commands,
+            &cancellation,
+            |result| match result.name.as_str() {
+                "ufw" => crate::checks::ufw::classify_status(result),
+                "ss" => crate::checks::ss::classify_sockets(result),
+                _ => Vec::new(),
+            },
+        )?;
+    }
     finish_report(&report, &store)
+}
+
+fn tool_details(tool: Tool) -> Result<(&'static str, &'static str, &'static str), String> {
+    match tool {
+        Tool::Ufw => Ok(("ufw", "ufw", "UFW status and UFW-managed rules")),
+        Tool::Ss => Ok((
+            "iproute2",
+            "ss",
+            "TCP and UDP sockets, listeners, and connections visible to this user",
+        )),
+        _ => Err(format!("audit is not implemented for {tool}")),
+    }
 }
 
 enum DependencyState {
@@ -148,11 +181,7 @@ fn prepare_dependency(
     initial_program: Option<std::path::PathBuf>,
 ) -> Result<DependencyState, String> {
     let check_name = tool.to_string();
-    let executable_name = match tool {
-        Tool::Ufw => "ufw",
-        Tool::Ss => "ss",
-        _ => return Err(format!("audit is not implemented for {tool}")),
-    };
+    let (_, executable_name, _) = tool_details(tool)?;
     if let Some(program) = initial_program {
         return Ok(DependencyState::Ready(program));
     }

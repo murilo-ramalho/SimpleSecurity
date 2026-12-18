@@ -80,7 +80,7 @@ fn non_interactive_missing_ufw_skips_check_and_saves_report() {
 }
 
 #[test]
-fn multiple_implemented_checks_are_refused_until_sequence_execution_is_available() {
+fn selected_checks_reject_unimplemented_tools_before_creating_a_report() {
     let temp = TestDir::new();
     let path = temp.bin_dir();
     let config = temp.config();
@@ -90,7 +90,7 @@ fn multiple_implemented_checks_are_refused_until_sequence_execution_is_available
             "--tool",
             "ufw",
             "--tool",
-            "ss",
+            "systemctl",
             "--config",
             config.to_str().unwrap(),
         ],
@@ -99,7 +99,7 @@ fn multiple_implemented_checks_are_refused_until_sequence_execution_is_available
     );
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("one implemented check"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("systemctl"));
     assert!(!temp.path().join("state/simplesecurity/reports").exists());
 }
 

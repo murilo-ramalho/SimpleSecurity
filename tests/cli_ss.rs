@@ -58,11 +58,24 @@ fn selected_ss_check_runs_without_privileges_and_saves_its_report() {
 }
 
 #[test]
-fn mixed_supported_checks_are_refused_until_the_audit_sequence_is_integrated() {
+fn selected_ss_and_ufw_checks_run_in_order_and_share_a_report() {
     let temp = TestDir::new();
-    let output = invoke(&["--tool", "ss", "--tool", "ufw"], &temp);
+    let output = invoke(
+        &["--tool", "ss", "--tool", "ufw", "--non-interactive"],
+        &temp,
+    );
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("one implemented check"));
-    assert!(!temp.path().join("state/simplesecurity/reports").exists());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let ss_position = stdout.find("ss: Completed").expect(&stdout);
+    let ufw_install_position = stdout.find("ufw-install: Skipped").expect(&stdout);
+    let ufw_position = stdout.find("ufw: Skipped").expect(&stdout);
+    assert!(ss_position < ufw_install_position && ufw_install_position < ufw_position);
+    assert!(stdout.contains("completed=1"), "{stdout}");
+    assert!(stdout.contains("skipped=2"), "{stdout}");
+
+    let reports = fs::read_dir(temp.path().join("state/simplesecurity/reports"))
+        .unwrap()
+        .count();
+    assert_eq!(reports, 1);
 }

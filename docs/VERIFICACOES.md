@@ -6,6 +6,8 @@ Este guia separa comportamento implementado do planejado. `security --doctor` im
 
 As ferramentas deverão ser executadas sequencialmente. O ClamAV poderá usar processamento paralelo internamente. A instalação de dependências exige consentimento explícito; se recusada, indisponível ou em modo não interativo, a etapa será registrada. UFW e SS já seguem esse fluxo para `ufw` e `iproute2`. A aplicação também deverá registrar acesso negado, falha e cobertura parcial. Apenas subprocessos que precisem de privilégios deverão solicitá-los.
 
+As verificações já implementadas podem ser selecionadas em sequência com `security --tool ss --tool ufw`. A ordem repetida de `--tool` é a ordem executada. Todas as etapas ficam em um relatório; se uma dependência for ignorada, as verificações restantes ainda são tentadas. Selecionar uma ferramenta pendente encerra a validação antes de iniciar a auditoria. Isso não torna `--network` executável, pois OpenSnitch e Systemctl ainda não têm adaptadores.
+
 Detecções, avisos e erros têm significados diferentes. Saída de uma ferramenta é evidência para investigação, não diagnóstico automático de invasão. Uma etapa sem acesso a todos os dados necessários não deve ser apresentada como aprovada.
 
 ## Ferramentas
