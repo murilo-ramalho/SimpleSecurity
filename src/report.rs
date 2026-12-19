@@ -437,6 +437,14 @@ impl ReportWriter {
 
         check.status = match result.status {
             TaskStatus::Completed => CheckStatus::Completed,
+            TaskStatus::Failed
+                if result.exit_code == Some(1)
+                    && findings
+                        .iter()
+                        .any(|finding| finding.severity == FindingSeverity::Threat) =>
+            {
+                CheckStatus::Completed
+            }
             TaskStatus::Failed => CheckStatus::Failed,
             TaskStatus::Error => CheckStatus::Error,
             TaskStatus::TimedOut => CheckStatus::TimedOut,

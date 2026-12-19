@@ -34,15 +34,8 @@ pub fn print_plan(config: &Config, profile: Profile, selected: &[Tool]) {
         return;
     }
     println!("paths:");
-    let mut paths = config.clamav.paths.clone();
-    if profile == Profile::Full {
-        for path in ["/home", "/root", "/tmp", "/var/tmp"] {
-            let path = std::path::PathBuf::from(path);
-            if !paths.contains(&path) {
-                paths.push(path);
-            }
-        }
-    }
+    let paths =
+        crate::checks::clamav::paths_for_profile(&config.clamav.paths, profile == Profile::Full);
     for path in paths {
         println!("  {}", path.display());
     }
@@ -114,6 +107,8 @@ fn run_tools_audit_mode(
         .map_err(|error| format!("cannot install signal handlers: {error}"))?;
     let journal_window_hours =
         crate::checks::journalctl::effective_window_hours(profile, config.journalctl.since_hours);
+    let clamav_paths =
+        crate::checks::clamav::paths_for_profile(&config.clamav.paths, profile == Profile::Full);
     let freshclam_status = (!update_only)
         .then(|| {
             details
@@ -145,6 +140,23 @@ fn run_tools_audit_mode(
             )
         } else if update_only && *tool == Tool::Freshclam {
             "Explicit FreshClam signature database update using the native FreshClam configuration".to_owned()
+        } else if *tool == Tool::Clamav {
+            format!(
+                "ClamAV scan paths: [{}]; configured exclusions: [{}]; requested concurrent scans: {} (existing daemon capacity may be different)",
+                clamav_paths
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                config
+                    .clamav
+                    .exclude
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                config.clamav.threads
+            )
         } else if *tool == Tool::Freshclam {
             freshclam_status
                 .as_ref()
@@ -157,6 +169,7 @@ fn run_tools_audit_mode(
     let mut report = store.create(crate::config::profile_name(profile), scopes, check_names)?;
 
     let mut commands = Vec::new();
+    let mut clamav_input = None;
     for (tool, package, _, _, initial_program) in details {
         let check_name = if update_only && tool == Tool::Freshclam {
             "freshclam-update".to_owned()
@@ -184,6 +197,46 @@ fn run_tools_audit_mode(
 
         println!("Checking {check_name}...");
         let command = match tool {
+            Tool::Clamav => {
+                let input = match crate::checks::clamav::ScanInput::create(
+                    &clamav_paths,
+                    &config.clamav.exclude,
+                ) {
+                    Ok(input) => input,
+                    Err(reason) => {
+                        report.skip_check(&check_name, reason)?;
+                        continue;
+                    }
+                };
+                println!(
+                    "ClamAV inventory: {} regular files selected after exclusions and mount checks.",
+                    input.file_count
+                );
+                if input.file_count == 0 {
+                    let reason = if input.findings.is_empty() {
+                        "no regular files remained in the selected ClamAV paths".to_owned()
+                    } else {
+                        format!(
+                            "no regular files remained in the selected ClamAV paths; {}",
+                            input
+                                .findings
+                                .iter()
+                                .map(|finding| finding.message.as_str())
+                                .collect::<Vec<_>>()
+                                .join("; ")
+                        )
+                    };
+                    report.skip_check(&check_name, reason)?;
+                    continue;
+                }
+                let command = crate::checks::clamav::scan_command(
+                    program,
+                    &input.file_list,
+                    config.general.interactive,
+                );
+                clamav_input = Some(input);
+                command
+            }
             Tool::Freshclam if update_only => {
                 crate::checks::freshclam::update_command(program, config.general.interactive)
             }
@@ -220,6 +273,14 @@ fn run_tools_audit_mode(
             &commands,
             &cancellation,
             |result| match result.name.as_str() {
+                "clamav" => {
+                    let mut findings =
+                        crate::checks::clamav::classify_scan_result(result, config.clamav.threads);
+                    if let Some(input) = &clamav_input {
+                        findings.extend(input.findings.clone());
+                    }
+                    findings
+                }
                 "freshclam" => freshclam_status
                     .as_ref()
                     .map(|status| status.findings.clone())
@@ -244,6 +305,11 @@ fn tool_details(tool: Tool) -> Result<(&'static str, &'static str, &'static str)
             "clamav",
             "freshclam",
             "FreshClam version and local signature database age",
+        )),
+        Tool::Clamav => Ok((
+            "clamav",
+            "clamdscan",
+            "ClamAV multi-scan of selected paths through the configured clamd daemon",
         )),
         Tool::Pacman => Ok((
             "pacman",

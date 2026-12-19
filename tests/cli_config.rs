@@ -105,6 +105,24 @@ fn signature_directory_can_be_customized_but_must_be_absolute() {
 }
 
 #[test]
+fn clamav_scan_and_exclusion_paths_must_be_absolute() {
+    let temp = TestDir::new();
+    for contents in [
+        "[clamav]\npaths = ['relative/path']\n",
+        "[clamav]\nexclude = ['relative/exclusion']\n",
+    ] {
+        fs::write(temp.config(), contents).unwrap();
+        let invalid = invoke(&[
+            "--config",
+            temp.config().to_str().unwrap(),
+            "--config-check",
+        ]);
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(error(&invalid).contains("clamav path settings must be absolute"));
+    }
+}
+
+#[test]
 fn config_file_overrides_defaults_and_cli_overrides_config() {
     let temp = TestDir::new();
     fs::write(

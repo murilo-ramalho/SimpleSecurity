@@ -1,3 +1,4 @@
+pub mod clamav;
 pub mod freshclam;
 pub mod journalctl;
 pub mod loginctl;

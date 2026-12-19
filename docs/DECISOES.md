@@ -30,9 +30,11 @@ Cada ferramenta terá seção própria com `enabled`. Expor opções suportadas 
 
 ## ClamAV
 
-Controlar uma fila limitada de arquivos no cliente, usando socket Unix local. `--threads N` limita solicitações simultâneas, com padrão de até quatro trabalhos limitado pelas CPUs disponíveis. A capacidade do daemon pode reduzir o paralelismo efetivo, que deverá ser informado quando conhecido.
+Foi integrado um primeiro cliente ClamAV: enumerar os arquivos em uma lista temporária privada, aplicar exclusões, pular symlinks e montagens e chamar `clamdscan --multiscan --fdpass --infected --file-list`. O executável usa o daemon e as configurações nativas, sem editar `clamd.conf`; não remove, copia ou coloca arquivos em quarentena. Esta etapa só reutiliza daemon ativo e falha com relatório parcial quando não consegue conectar.
 
-Reutilizar daemon utilizável sem reconfigurá-lo. Se necessário, iniciar processo temporário com configuração e socket privados, aguardando disponibilidade com prazo. Encerrar somente recursos próprios em conclusão ou interrupção tratável. Validar esse mecanismo em protótipo isolado, incluindo permissões e arquivos excluídos.
+O inventário local ignora arquivos não regulares, symlinks, exclusões e montagens identificadas por `mountinfo` e `st_dev`. Erros de enumeração são registrados como cobertura incompleta. O scanner pede privilégios só para o subprocesso. `clamav.threads` e `--threads` são registrados, mas ainda não limitam as solicitações: `clamdscan --multiscan` delega trabalhadores a `MaxThreads` do daemon. O relatório avisa que o valor efetivo é desconhecido.
+
+Próxima etapa do adaptador: implementar a fila limitada do cliente para impor `--threads N`, detectar e reutilizar daemon acessível e iniciar uma instância temporária própria apenas quando necessário. A instância temporária deve usar socket/configuração privados, aguardar disponibilidade com prazo e ser encerrada somente se criada pela execução, inclusive após interrupção tratável. Testes de lifecycle precisam provar permissões e limpeza.
 
 Medir progresso por arquivos processados sobre arquivos enumerados quando houver denominador confiável. Durante enumeração ou sem medida confiável, mostrar atividade. Não confundir quantidade de solicitações com número garantido de threads internas.
 

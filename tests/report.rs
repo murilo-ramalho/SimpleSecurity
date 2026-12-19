@@ -178,6 +178,32 @@ fn summary_distinguishes_threats_warnings_errors_and_completed_checks() {
 }
 
 #[test]
+fn clamav_detection_exit_code_is_a_completed_threat_not_an_execution_error() {
+    let temp = TestDir::new();
+    let mut report = store(&temp).create("default", vec![], ["clamav"]).unwrap();
+    let mut detected = task_result(
+        "clamav",
+        TaskStatus::Failed,
+        b"/tmp/eicar: Test.Signature FOUND\n",
+        b"",
+    );
+    detected.exit_code = Some(1);
+
+    report
+        .record_result(
+            &detected,
+            vec![Finding::new(FindingSeverity::Threat, "Test.Signature")],
+        )
+        .unwrap();
+    report.complete().unwrap();
+
+    assert_eq!(report.report().checks[0].status, CheckStatus::Completed);
+    assert_eq!(report.report().summary.threats, 1);
+    assert_eq!(report.report().summary.errors, 0);
+    assert_eq!(report.report().exit_code(), 3);
+}
+
+#[test]
 fn exit_code_prioritizes_interruption_then_errors_then_findings() {
     let temp = TestDir::new();
     let store = store(&temp);

@@ -151,6 +151,15 @@ impl Config {
         if !config.clamav.signature_directory.is_absolute() {
             return Err("invalid config: clamav.signature_directory must be absolute".into());
         }
+        if config
+            .clamav
+            .paths
+            .iter()
+            .chain(&config.clamav.exclude)
+            .any(|path| !path.is_absolute())
+        {
+            return Err("invalid config: clamav path settings must be absolute".into());
+        }
         if config.journalctl.since_hours == 0 {
             return Err("invalid config: journalctl.since_hours must be greater than zero".into());
         }

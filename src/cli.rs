@@ -200,7 +200,8 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
         && configured_tools.iter().any(|tool| {
             !matches!(
                 tool,
-                Tool::Ufw
+                Tool::Clamav
+                    | Tool::Ufw
                     | Tool::Freshclam
                     | Tool::Pacman
                     | Tool::Opensnitch
@@ -226,7 +227,8 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
         .filter(|tool| {
             !matches!(
                 tool,
-                Tool::Ufw
+                Tool::Clamav
+                    | Tool::Ufw
                     | Tool::Freshclam
                     | Tool::Pacman
                     | Tool::Opensnitch
@@ -244,7 +246,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
             unsupported.join(", ")
         ));
     }
-    if cli.threads.is_some() || has_selected_paths {
+    if (cli.threads.is_some() || has_selected_paths) && !tools.contains(&Tool::Clamav) {
         return Err("--threads and --path currently apply only to the ClamAV check".into());
     }
     app::run_tools_audit(&config, profile, &tools)

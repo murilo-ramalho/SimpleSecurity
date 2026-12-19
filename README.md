@@ -2,14 +2,14 @@
 
 O SimpleSecurity é um projeto de CLI em Rust para reunir verificações de segurança existentes no Linux em um único comando. O foco inicial é o Arch Linux. Ele foi concebido para executar as ferramentas sequencialmente, apresentar seus resultados e salvar um relatório local.
 
-**Estado: implementação inicial.** O binário `security` oferece ajuda, configuração TOML, prévia do plano, consulta ao último relatório com `--report`, diagnóstico de dependências com `--doctor`, auditorias locais de FreshClam, Pacman, UFW, OpenSnitch, SS, Systemctl, Loginctl e Journalctl e atualização explícita das assinaturas FreshClam. Essas verificações podem ser selecionadas em sequência e registradas em um único relatório. As demais ferramentas ainda não estão integradas.
+**Estado: implementação inicial.** O binário `security` oferece ajuda, configuração TOML, prévia do plano, consulta ao último relatório com `--report`, diagnóstico de dependências com `--doctor`, auditorias de FreshClam, ClamAV, Pacman, UFW, OpenSnitch, SS, Systemctl, Loginctl e Journalctl e atualização explícita das assinaturas FreshClam. As ferramentas integradas podem ser selecionadas em sequência e registradas em um relatório. A varredura ClamAV ainda exige um daemon já configurado e ativo; a aplicação não inicia nem encerra o daemon.
 
 O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a investigar problemas, mas não comprovam que um sistema esteja seguro ou comprometido.
 
 ## Funcionalidades previstas
 
-- Verificações com ClamAV, Rkhunter, Lynis, UFW, OpenSnitch e utilitários do sistema.
-- Execução sequencial, com paralelismo configurável para a varredura do ClamAV quando possível.
+- Verificações com Rkhunter, Lynis e utilitários do sistema ainda estão pendentes.
+- ClamAV usa `clamdscan --multiscan --fdpass` e um inventário local de arquivos; a concorrência efetiva depende de `MaxThreads` do daemon e ainda não é controlada por `clamav.threads`.
 - Seleção de ferramentas e diretórios; perfil padrão restrito a arquivos do sistema.
 - Configuração simples das ferramentas e de opções suportadas, respeitando as configurações existentes de cada aplicativo.
 - Progresso baseado em informações reais, duração das etapas e relatório local, inclusive em falhas tratáveis.
@@ -38,6 +38,7 @@ O suporte inicial é direcionado ao Arch Linux. UFW e SS identificam suas depend
 | `security --tool ss --tool ufw` | Executar SS e depois UFW, em um relatório; a ordem dos argumentos define a ordem das etapas. |
 | `security --tool pacman` | Verificar os arquivos dos pacotes instalados com `pacman -Qkk`. |
 | `security --tool freshclam` | Consultar a versão e a idade local das assinaturas, sem atualizar ou acessar a rede. |
+| `security --tool clamav` | Examinar os arquivos selecionados pelo daemon ClamAV já ativo; sem remoção ou quarentena. |
 | `security --update-only` | Atualizar assinaturas explicitamente usando a configuração nativa do FreshClam; pode acessar a rede e gravar a base local. |
 | `security --tool opensnitch` | Consultar o estado da unidade `opensnitchd.service`; não valida as regras de saída. |
 | `security --tool systemctl` | Registrar os serviços de sistema ativos segundo systemd. |
@@ -58,6 +59,7 @@ security --config-check
 security --doctor --network
 security --network --plan
 security --tool clamav --threads 8 --path /tmp/teste --plan
+security --tool clamav --threads 4 --path /tmp/teste
 ```
 
 `security --tool ufw` executa `/usr/bin/ufw status verbose` no subprocesso com privilégios e salva o resultado em relatório local. O caminho absoluto evita executar um binário que apenas tenha sido colocado antes no `PATH`. Se o UFW estiver ausente, oferece instalar o pacote `ufw` quando houver terminal interativo; a resposta padrão é não. A instalação usa `/usr/bin/pacman -S --needed` e preserva a confirmação do próprio Pacman. A saída da instalação é transmitida ao terminal e salva no relatório junto com estado, duração, PID e código de saída. `--non-interactive` não instala e registra as etapas de instalação e verificação como ignoradas. O estado inativo é um aviso, não uma ameaça; o relatório do UFW cobre somente regras gerenciadas pelo próprio UFW.
@@ -73,6 +75,10 @@ Pacman executa `pacman --color=never -Qkk` sem elevação ou alteração do sist
 FreshClam executa somente `freshclam --version` e consulta os horários de modificação de arquivos `.cvd`/`.cld` no diretório configurado em `[clamav].signature_directory` (padrão `/var/lib/clamav`). A base ausente ou com algum arquivo há mais de 48 horas gera aviso. Isso é uma estimativa local: não valida as assinaturas nem consulta se há versão mais nova no servidor. O comando não atualiza nem se conecta à rede.
 
 `security --update-only` é uma ação separada e explícita. Executa `/usr/bin/freshclam` uma vez, sem `--daemon`, para usar a configuração nativa `freshclam.conf`; a aplicação não edita esse arquivo. A ação pode baixar e gravar bases e usa rede. Apenas esse subprocesso pede privilégios; `--non-interactive` usa `sudo -n` e falha sem abrir prompt. O resultado, duração e saídas são registrados mesmo se a elevação ou atualização falhar. Esse modo não executa uma varredura ClamAV. Para ferramentas selecionadas, somente `--tool freshclam` é aceito.
+
+`security --tool clamav` enumera arquivos regulares nos diretórios padrão (`/etc`, `/usr`, `/boot`, `/opt` e `/var/lib/pacman/local`), aplica exclusões configuradas e ignora links simbólicos, pontos de montagem internos e outros tipos de arquivo. `--full` também inclui `/home`, `/root`, `/tmp` e `/var/tmp`; `--path` substitui os diretórios para a execução. A enumeração usa uma lista temporária privada que é removida após a etapa. A aplicação passa essa lista a `/usr/bin/clamdscan --multiscan --fdpass --infected --file-list` e pede privilégios somente ao subprocesso.
+
+É necessário ter um `clamd` ativo, socket local acessível e assinaturas utilizáveis. Se o daemon não estiver disponível, a falha fica no relatório; esta versão não inicia nem encerra um daemon. A configuração nativa do daemon pode limitar a cobertura ou adicionar exclusões. `--threads N` registra a quantidade solicitada, mas `clamdscan` não a impõe: o paralelismo depende de `MaxThreads` no daemon e o relatório informa essa limitação. Detecções viram ameaças para revisão; arquivos não são alterados. Caminhos inacessíveis, inventário parcial ou falhas do daemon ficam registrados como cobertura incompleta.
 
 `--doctor` apenas procura executáveis no `PATH` e apresenta o pacote Arch associado; não verifica permissões necessárias para auditorias, estado de serviços nem instala pacotes. `--plan` mostra somente a seleção efetiva. `--network` executa UFW, OpenSnitch, SS e Systemctl na ordem do perfil; uma ferramenta ausente pode ser ignorada e a cobertura fica parcial. `--full` ainda contém ferramentas pendentes e não pode ser executado. `--report` é uma ação isolada e não pode ser combinada com opções de auditoria ou configuração.
 
