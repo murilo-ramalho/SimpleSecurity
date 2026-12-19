@@ -1,6 +1,6 @@
 # Verificações e interpretação
 
-Este guia separa comportamento implementado do planejado. `security --doctor` implementa a busca local de executáveis selecionados no `PATH` e mostra nomes de pacotes Arch conhecidos. UFW, OpenSnitch, SS, Systemctl, Loginctl e Journalctl podem ser executados pelo coordenador e salvam evidências em relatório. A cobertura em sistema Arch instalado ainda precisa ser confirmada em ambiente isolado.
+Este guia separa comportamento implementado do planejado. `security --doctor` implementa a busca local de executáveis selecionados no `PATH` e mostra nomes de pacotes Arch conhecidos. Pacman, UFW, OpenSnitch, SS, Systemctl, Loginctl e Journalctl podem ser executados pelo coordenador e salvam evidências em relatório. A cobertura em sistema Arch instalado ainda precisa ser confirmada em ambiente isolado.
 
 ## Princípios
 
@@ -14,11 +14,11 @@ Detecções, avisos e erros têm significados diferentes. Saída de uma ferramen
 
 | Ferramenta | Objetivo e resultado esperado | Privilégios e limitações a validar |
 | --- | --- | --- |
+| Pacman | Implementado por `pacman --color=never -Qkk`, consulta local e somente leitura. A opção `-Qkk` verifica arquivos dos pacotes instalados com detalhes adicionais, incluindo permissões, tamanhos e horários nos pacotes com metadados mtree. Avisos da saída são classificados como avisos, nunca como ameaças. | Roda sem elevação. A cobertura depende da base local, dos metadados disponíveis e do acesso do usuário; alterações legítimas também podem gerar aviso. A saída completa deve ser revisada para entender cada divergência. |
 | FreshClam | Consultar a versão e a idade das assinaturas locais. Uma atualização deve ser explícita. | Atualizar acessa a rede e escreve na base; idade local não comprova que ela é a mais recente. Confirmar acesso e comandos na instalação suportada. |
 | ClamAV | Identificar arquivos que correspondam a assinaturas de malware e registrar erros de leitura. | A cobertura depende de permissões, assinaturas, escopo e configuração do daemon. Uma detecção requer análise; nenhuma opção de remoção será usada. |
 | Rkhunter | Procurar indícios de rootkits, backdoors e alterações suspeitas. | Pode precisar de privilégios para cobertura adequada. Avisos e códigos diferentes de zero não significam automaticamente comprometimento. |
 | Lynis | Auditar configurações e apresentar avisos e sugestões. | Algumas verificações precisam de privilégios; sugestões dependem do contexto do sistema. |
-| Pacman | Verificar arquivos pertencentes aos pacotes instalados, incluindo propriedades disponíveis. | Alterações e ausências podem ser legítimas; a verificação não prova integridade completa. |
 | UFW | Implementado por `security --tool ufw` com `/usr/bin/ufw status verbose`; o resultado é salvo no relatório. Estado inativo gera aviso, nunca ameaça. | Executa o binário absoluto com privilégios, sem resolver ferramentas elevadas pelo `PATH`. Se o binário faltar, solicita confirmação antes de oferecer `/usr/bin/pacman -S --needed ufw`. A saída do Pacman também é transmitida ao terminal e gravada com duração, PID e código de saída. A consulta cobre regras gerenciadas pelo UFW e não revela toda configuração de firewall. `--non-interactive` registra instalação e consulta como ignoradas se o pacote faltar. |
 | OpenSnitch | Implementado: `systemctl show --property=LoadState --property=ActiveState --value opensnitchd.service`. Estado ativo não gera achados; unidade ausente ou inativa gera aviso. | Usa a unidade `opensnitchd.service` do pacote Arch `opensnitch`. Não consulta as regras, não comprova filtragem de conexões e roda sem elevação. A consulta real do serviço requer systemd em execução. |
 | SS | Implementado por `security --tool ss` com `/usr/bin/ss -H -a -n -t -u -p`. Salva sockets TCP/UDP e conexões visíveis ao usuário no relatório, sem classificar portas como ameaças. | Executa como usuário comum. `-a` inclui sockets em escuta e não escuta; `-n` mantém portas numéricas; `-p` mostra processos quando visíveis. Se ausente, oferece `iproute2` com consentimento interativo. |

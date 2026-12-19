@@ -138,6 +138,7 @@ pub fn run_tools_audit(
         println!("Checking {check_name}...");
         let command = match tool {
             Tool::Ufw => crate::checks::ufw::status_command(program),
+            Tool::Pacman => crate::checks::pacman::package_integrity_command(program),
             Tool::Opensnitch => {
                 let Some(systemctl) = arch_binary("systemctl") else {
                     report.skip_check(
@@ -169,6 +170,7 @@ pub fn run_tools_audit(
             &cancellation,
             |result| match result.name.as_str() {
                 "ufw" => crate::checks::ufw::classify_status(result),
+                "pacman" => crate::checks::pacman::classify_integrity_result(result),
                 "opensnitch" => crate::checks::opensnitch::classify_service_status(result),
                 "ss" => crate::checks::ss::classify_sockets(result),
                 "systemctl" => crate::checks::systemctl::classify_active_services(result),
@@ -183,6 +185,11 @@ pub fn run_tools_audit(
 
 fn tool_details(tool: Tool) -> Result<(&'static str, &'static str, &'static str), String> {
     match tool {
+        Tool::Pacman => Ok((
+            "pacman",
+            "pacman",
+            "integrity of installed package files, including available metadata",
+        )),
         Tool::Ufw => Ok(("ufw", "ufw", "UFW status and UFW-managed rules")),
         Tool::Opensnitch => Ok((
             "opensnitch",
