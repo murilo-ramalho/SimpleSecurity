@@ -304,6 +304,7 @@ fn run_tools_audit_mode(
                 } else {
                     None
                 },
+                lifecycle: arch_binary("systemctl").map(crate::checks::clamav::daemon_lifecycle),
                 aggregate: crate::checks::clamav::aggregate_scan_results,
             });
         report.execute_sequence_with_parallel(

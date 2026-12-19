@@ -101,7 +101,15 @@ pub struct ParallelExecution<'a> {
     pub commands: &'a [CommandSpec],
     pub max_parallel: usize,
     pub preflight: Option<CommandSpec>,
+    pub lifecycle: Option<DaemonLifecycle>,
     pub aggregate: fn(&[TaskResult]) -> TaskResult,
+}
+
+pub struct DaemonLifecycle {
+    pub inspect: CommandSpec,
+    pub start: CommandSpec,
+    pub stop: CommandSpec,
+    pub is_active: fn(&TaskResult) -> Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -428,21 +436,67 @@ impl ReportWriter {
             {
                 self.start_check(&command.name, None)?;
                 let mut subprocess_results = Vec::new();
-                let can_run_workers = if let Some(preflight) = &parallel.preflight {
-                    let result = runner.run_one(preflight, cancellation);
-                    let succeeded =
-                        result.status == TaskStatus::Completed && result.exit_code == Some(0);
-                    subprocess_results.push(result);
-                    succeeded
-                } else {
-                    true
-                };
+                let mut privilege_ready = parallel.preflight.is_none();
+                let mut can_run_workers = true;
+                let mut started_daemon = false;
+
+                if let Some(lifecycle) = &parallel.lifecycle {
+                    let state = runner.run_one(&lifecycle.inspect, cancellation);
+                    let active = (lifecycle.is_active)(&state);
+                    subprocess_results.push(state);
+                    match active {
+                        Some(true) => {}
+                        Some(false) => {
+                            if let Some(preflight) = &parallel.preflight {
+                                let result = runner.run_one(preflight, cancellation);
+                                privilege_ready = result.status == TaskStatus::Completed
+                                    && result.exit_code == Some(0);
+                                subprocess_results.push(result);
+                            }
+                            if privilege_ready {
+                                let result = runner.run_one(&lifecycle.start, cancellation);
+                                started_daemon = result.status == TaskStatus::Completed
+                                    && result.exit_code == Some(0);
+                                can_run_workers = started_daemon;
+                                subprocess_results.push(result);
+                            } else {
+                                can_run_workers = false;
+                            }
+                        }
+                        // If service state cannot be read, leave systemd untouched and let
+                        // clamdscan try an already-running non-systemd daemon.
+                        None => can_run_workers = true,
+                    }
+                }
+
+                if can_run_workers && !privilege_ready {
+                    if let Some(preflight) = &parallel.preflight {
+                        let result = runner.run_one(preflight, cancellation);
+                        privilege_ready =
+                            result.status == TaskStatus::Completed && result.exit_code == Some(0);
+                        subprocess_results.push(result);
+                    }
+                    can_run_workers = privilege_ready;
+                }
                 if can_run_workers {
                     subprocess_results.extend(runner.run_bounded_parallel(
                         parallel.commands,
                         parallel.max_parallel,
                         cancellation,
                     ));
+                }
+                if started_daemon {
+                    let cleanup_cancellation = CancellationToken::new();
+                    subprocess_results.push(
+                        runner.run_one(
+                            &parallel
+                                .lifecycle
+                                .as_ref()
+                                .expect("lifecycle started daemon")
+                                .stop,
+                            &cleanup_cancellation,
+                        ),
+                    );
                 }
                 let result = (parallel.aggregate)(&subprocess_results);
                 self.record_parallel_result(&result, &subprocess_results, classify(&result))?;

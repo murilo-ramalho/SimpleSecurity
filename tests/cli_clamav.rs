@@ -85,18 +85,13 @@ fn clamav_scan_is_selected_and_privilege_or_daemon_failure_is_saved() {
         .path();
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(report_directory.join("report.json")).unwrap()).unwrap();
-    assert_eq!(
-        manifest["checks"][0]["processes"].as_array().unwrap().len(),
-        2
-    );
-    assert_eq!(
-        manifest["checks"][0]["processes"][0]["name"],
-        "clamav-worker-001"
-    );
-    assert_eq!(
-        manifest["checks"][0]["processes"][1]["name"],
-        "clamav-worker-002"
-    );
+    let processes = manifest["checks"][0]["processes"].as_array().unwrap();
+    let worker_names = processes
+        .iter()
+        .filter_map(|process| process["name"].as_str())
+        .filter(|name| name.starts_with("clamav-worker-"))
+        .collect::<Vec<_>>();
+    assert_eq!(worker_names, ["clamav-worker-001", "clamav-worker-002"]);
 }
 
 #[test]

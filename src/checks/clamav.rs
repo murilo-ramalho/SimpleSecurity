@@ -383,6 +383,42 @@ pub fn privilege_preflight_command() -> CommandSpec {
         .interactive_io()
 }
 
+pub fn daemon_lifecycle(systemctl: PathBuf) -> simplesecurity::report::DaemonLifecycle {
+    let service = "clamav-daemon.service";
+    let mut start = CommandSpec::new("clamav-daemon-start", "/usr/bin/sudo")
+        .args(["-n"])
+        .args([systemctl.as_os_str()])
+        .args(["start", service])
+        .timeout(Duration::from_secs(120));
+    let mut stop = CommandSpec::new("clamav-daemon-stop", "/usr/bin/sudo")
+        .args(["-n"])
+        .args([systemctl.as_os_str()])
+        .args(["stop", service])
+        .timeout(Duration::from_secs(30));
+    // sudo is invoked explicitly so the runner can keep its normal process telemetry.
+    start.privilege = Privilege::None;
+    stop.privilege = Privilege::None;
+    simplesecurity::report::DaemonLifecycle {
+        inspect: CommandSpec::new("clamav-daemon-state", systemctl)
+            .args(["show", "--property=ActiveState", "--value", service])
+            .timeout(Duration::from_secs(10)),
+        start,
+        stop,
+        is_active: daemon_is_active,
+    }
+}
+
+pub fn daemon_is_active(result: &TaskResult) -> Option<bool> {
+    if result.status != TaskStatus::Completed || result.exit_code != Some(0) {
+        return None;
+    }
+    match String::from_utf8_lossy(&result.stdout).trim() {
+        "active" => Some(true),
+        "inactive" | "failed" => Some(false),
+        _ => None,
+    }
+}
+
 pub fn paths_for_profile(configured: &[PathBuf], full: bool) -> Vec<PathBuf> {
     let mut paths = configured.to_vec();
     if full {
@@ -474,12 +510,12 @@ pub fn aggregate_scan_results(results: &[TaskResult]) -> TaskResult {
         exit_code,
         duration: results
             .iter()
-            .filter(|result| result.name == "clamav-privilege-check")
+            .filter(|result| !result.name.starts_with("clamav-worker-"))
             .map(|result| result.duration)
             .sum::<Duration>()
             + results
                 .iter()
-                .filter(|result| result.name != "clamav-privilege-check")
+                .filter(|result| result.name.starts_with("clamav-worker-"))
                 .map(|result| result.duration)
                 .max()
                 .unwrap_or_default(),
@@ -583,6 +619,64 @@ mod tests {
                 || arg.to_string_lossy().starts_with("--copy")
         }));
         assert_eq!(command.privilege, Privilege::RequiredNonInteractive);
+    }
+
+    #[test]
+    fn daemon_lifecycle_uses_arch_service_without_enabling_or_editing_configuration() {
+        let lifecycle = daemon_lifecycle(PathBuf::from("/usr/bin/systemctl"));
+        assert_eq!(
+            lifecycle.inspect.program,
+            PathBuf::from("/usr/bin/systemctl")
+        );
+        assert_eq!(
+            lifecycle.inspect.args,
+            [
+                "show",
+                "--property=ActiveState",
+                "--value",
+                "clamav-daemon.service"
+            ]
+        );
+        assert_eq!(lifecycle.inspect.privilege, Privilege::None);
+        assert_eq!(lifecycle.start.program, PathBuf::from("/usr/bin/sudo"));
+        assert_eq!(
+            lifecycle.start.args,
+            ["-n", "/usr/bin/systemctl", "start", "clamav-daemon.service"]
+        );
+        assert_eq!(lifecycle.start.privilege, Privilege::None);
+        assert_eq!(
+            lifecycle.stop.args,
+            ["-n", "/usr/bin/systemctl", "stop", "clamav-daemon.service"]
+        );
+        assert_eq!(lifecycle.stop.privilege, Privilege::None);
+    }
+
+    #[test]
+    fn daemon_state_parser_distinguishes_active_inactive_and_unavailable() {
+        assert_eq!(
+            daemon_is_active(&result(b"active\n", b"", TaskStatus::Completed, 0)),
+            Some(true)
+        );
+        assert_eq!(
+            daemon_is_active(&result(b"inactive\n", b"", TaskStatus::Completed, 0)),
+            Some(false)
+        );
+        assert_eq!(
+            daemon_is_active(&result(b"failed\n", b"", TaskStatus::Completed, 0)),
+            Some(false)
+        );
+        assert_eq!(
+            daemon_is_active(&result(b"activating\n", b"", TaskStatus::Completed, 0)),
+            None
+        );
+        assert_eq!(
+            daemon_is_active(&result(b"", b"systemd unavailable", TaskStatus::Failed, 1)),
+            None
+        );
+        assert_eq!(
+            daemon_is_active(&result(b"unknown\n", b"", TaskStatus::Completed, 0)),
+            None
+        );
     }
 
     #[test]
