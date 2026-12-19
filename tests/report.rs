@@ -204,6 +204,85 @@ fn clamav_detection_exit_code_is_a_completed_threat_not_an_execution_error() {
 }
 
 #[test]
+fn parallel_subprocess_outputs_and_telemetry_are_saved_in_one_tool_check() {
+    let temp = TestDir::new();
+    let mut report = store(&temp).create("default", vec![], ["clamav"]).unwrap();
+    report.start_check("clamav", None).unwrap();
+    let worker = task_result(
+        "clamav-worker-001",
+        TaskStatus::Completed,
+        b"/tmp/clean: OK\n",
+        b"worker stderr",
+    );
+    let aggregate = TaskResult {
+        name: "clamav".into(),
+        status: TaskStatus::Completed,
+        pid: worker.pid,
+        exit_code: Some(0),
+        duration: worker.duration,
+        stdout: b"worker summary\n".to_vec(),
+        stderr: Vec::new(),
+        error: None,
+    };
+
+    report
+        .record_parallel_result(&aggregate, &[worker], Vec::new())
+        .unwrap();
+    report.complete().unwrap();
+
+    let check = &report.report().checks[0];
+    assert_eq!(check.status, CheckStatus::Completed);
+    assert_eq!(check.processes.len(), 1);
+    assert_eq!(check.processes[0].name, "clamav-worker-001");
+    assert_eq!(check.processes[0].status, "Completed");
+    assert_eq!(
+        fs::read(report.report_dir().join(&check.processes[0].stdout_file)).unwrap(),
+        b"/tmp/clean: OK\n"
+    );
+    assert_eq!(
+        fs::read(report.report_dir().join(&check.processes[0].stderr_file)).unwrap(),
+        b"worker stderr"
+    );
+}
+
+#[test]
+fn failed_parallel_privilege_preflight_does_not_start_scan_workers() {
+    let temp = TestDir::new();
+    let sentinel = temp.path().join("scanner-started");
+    let mut report = store(&temp).create("default", vec![], ["clamav"]).unwrap();
+    let logical_commands = [CommandSpec::new("clamav", "/not-run")];
+    let workers = [shell_task(
+        "clamav-worker-001",
+        &format!("touch {}", sentinel.display()),
+    )];
+    let preflight = shell_task("clamav-privilege-check", "exit 1");
+
+    report
+        .execute_sequence_with_parallel(
+            &Runner::default(),
+            &logical_commands,
+            &CancellationToken::new(),
+            Some(ParallelExecution {
+                check_name: "clamav",
+                commands: &workers,
+                max_parallel: 1,
+                preflight: Some(preflight),
+                aggregate: aggregate_first_as_clamav,
+            }),
+            |_| vec![],
+        )
+        .unwrap();
+
+    assert!(!sentinel.exists());
+    assert_eq!(report.report().checks[0].status, CheckStatus::Error);
+    assert_eq!(report.report().checks[0].processes.len(), 1);
+    assert_eq!(
+        report.report().checks[0].processes[0].name,
+        "clamav-privilege-check"
+    );
+}
+
+#[test]
 fn exit_code_prioritizes_interruption_then_errors_then_findings() {
     let temp = TestDir::new();
     let store = store(&temp);
@@ -516,4 +595,25 @@ fn execution_cancellation_saves_the_current_and_pending_checks_as_interrupted() 
 
 fn shell_task(name: &str, script: &str) -> CommandSpec {
     CommandSpec::new(name, "/bin/sh").args(["-c", script])
+}
+
+fn aggregate_first_as_clamav(results: &[TaskResult]) -> TaskResult {
+    let first = results
+        .first()
+        .expect("parallel test has a preflight result");
+    let status = if first.status == TaskStatus::Completed && first.exit_code == Some(0) {
+        first.status
+    } else {
+        TaskStatus::Error
+    };
+    TaskResult {
+        name: "clamav".into(),
+        status,
+        exit_code: if status == TaskStatus::Completed {
+            first.exit_code
+        } else {
+            Some(2)
+        },
+        ..first.clone()
+    }
 }

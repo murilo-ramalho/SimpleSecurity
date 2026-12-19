@@ -8,6 +8,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 
 use simplesecurity::{
@@ -21,6 +22,11 @@ pub struct ScanInput {
     pub file_list: PathBuf,
     pub file_count: usize,
     pub findings: Vec<Finding>,
+    _temporary_file: TemporaryFile,
+}
+
+pub struct WorkerFileList {
+    pub file_list: PathBuf,
     _temporary_file: TemporaryFile,
 }
 
@@ -38,6 +44,60 @@ impl ScanInput {
             .map_err(|error| format!("cannot read mount table safely: {error}"))?;
         let mounts = parse_mount_points(BufReader::new(mountinfo))?;
         Self::create_with(paths, excluded, &mounts, &std::env::temp_dir())
+    }
+
+    pub fn worker_lists(&self, requested_threads: usize) -> Result<Vec<WorkerFileList>, String> {
+        if requested_threads == 0 {
+            return Err("ClamAV worker count must be greater than zero".into());
+        }
+        let count = worker_count(self.file_count, requested_threads);
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        let directory = self
+            .file_list
+            .parent()
+            .ok_or_else(|| "ClamAV file list has no parent directory".to_owned())?;
+        let mut temporary_files = Vec::with_capacity(count);
+        let mut writers = Vec::with_capacity(count);
+        for _ in 0..count {
+            let (file, temporary_file) = create_private_file(directory)?;
+            temporary_files.push(temporary_file);
+            writers.push(std::io::BufWriter::new(file));
+        }
+
+        let source = File::open(&self.file_list)
+            .map_err(|error| format!("cannot read ClamAV file list: {error}"))?;
+        let mut source = BufReader::new(source);
+        let mut line = Vec::new();
+        let mut index = 0;
+        loop {
+            line.clear();
+            if source
+                .read_until(b'\n', &mut line)
+                .map_err(|error| format!("cannot split ClamAV file list: {error}"))?
+                == 0
+            {
+                break;
+            }
+            writers[index % count]
+                .write_all(&line)
+                .map_err(|error| format!("cannot write ClamAV worker file list: {error}"))?;
+            index += 1;
+        }
+        for writer in &mut writers {
+            writer
+                .flush()
+                .map_err(|error| format!("cannot flush ClamAV worker file list: {error}"))?;
+        }
+
+        Ok(temporary_files
+            .into_iter()
+            .map(|temporary_file| WorkerFileList {
+                file_list: temporary_file.0.clone(),
+                _temporary_file: temporary_file,
+            })
+            .collect())
     }
 
     fn create_with(
@@ -304,20 +364,23 @@ fn decode_mount_field(value: &[u8]) -> Result<Vec<u8>, String> {
     Ok(decoded)
 }
 
-pub fn scan_command(program: PathBuf, file_list: &Path, interactive: bool) -> CommandSpec {
-    let privilege = if interactive {
-        Privilege::Required
-    } else {
-        Privilege::RequiredNonInteractive
-    };
-    let mut command = CommandSpec::new("clamav", program)
-        .args(["--multiscan", "--fdpass", "--infected", "--file-list"])
+pub fn worker_count(file_count: usize, requested_threads: usize) -> usize {
+    file_count
+        .min(requested_threads)
+        .min(crate::config::MAX_CLAMAV_THREADS)
+}
+
+pub fn scan_command(program: PathBuf, file_list: &Path, worker_index: usize) -> CommandSpec {
+    CommandSpec::new(format!("clamav-worker-{worker_index:03}"), program)
+        .args(["--fdpass", "--infected", "--file-list"])
         .args([file_list.as_os_str()])
-        .privileged(privilege);
-    if interactive {
-        command = command.interactive_io();
-    }
-    command
+        .privileged(Privilege::RequiredNonInteractive)
+}
+
+pub fn privilege_preflight_command() -> CommandSpec {
+    CommandSpec::new("clamav-privilege-check", "/usr/bin/sudo")
+        .args(["-v"])
+        .interactive_io()
 }
 
 pub fn paths_for_profile(configured: &[PathBuf], full: bool) -> Vec<PathBuf> {
@@ -333,36 +396,136 @@ pub fn paths_for_profile(configured: &[PathBuf], full: bool) -> Vec<PathBuf> {
     paths
 }
 
-pub fn classify_scan_result(result: &TaskResult, requested_threads: usize) -> Vec<Finding> {
-    let mut findings = Vec::new();
-    if matches!(result.status, TaskStatus::Completed | TaskStatus::Failed)
-        && result.exit_code == Some(1)
-    {
-        for output in [&result.stdout, &result.stderr] {
-            for line in String::from_utf8_lossy(output).lines() {
-                let Some((path, verdict)) = line.rsplit_once(": ") else {
-                    continue;
-                };
-                let Some(signature) = verdict.strip_suffix(" FOUND") else {
-                    continue;
-                };
-                findings.push(Finding::new(
-                    FindingSeverity::Threat,
-                    format!(
-                        "ClamAV reported signature {signature} in {path}; review the file manually. SimpleSecurity did not modify it."
-                    ),
-                ));
-            }
+pub fn aggregate_scan_results(results: &[TaskResult]) -> TaskResult {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let has_detection = results.iter().any(worker_has_detection);
+    let mut errors = Vec::new();
+    for result in results {
+        let header = format!(
+            "=== {} pid={:?} status={:?} duration_ms={} exit_code={:?} ===\n",
+            result.name,
+            result.pid,
+            result.status,
+            result.duration.as_millis(),
+            result.exit_code
+        );
+        stdout.extend_from_slice(header.as_bytes());
+        stdout.extend_from_slice(&result.stdout);
+        if !result.stdout.ends_with(b"\n") {
+            stdout.push(b'\n');
+        }
+        stderr.extend_from_slice(header.as_bytes());
+        stderr.extend_from_slice(&result.stderr);
+        if !result.stderr.ends_with(b"\n") {
+            stderr.push(b'\n');
+        }
+        if let Some(error) = &result.error {
+            errors.push(format!("{}: {error}", result.name));
         }
     }
-    if matches!(result.status, TaskStatus::Completed | TaskStatus::Failed) {
-        findings.push(Finding::new(
-            FindingSeverity::Warning,
-            format!(
-                "clamav.threads requests {requested_threads} concurrent scans, but clamdscan delegates workers to the existing daemon's MaxThreads setting; the effective limit is unknown and is not changed."
-            ),
-        ));
+
+    let incomplete_failure = results.iter().any(|result| {
+        result.status != TaskStatus::Completed
+            && !(result.status == TaskStatus::Failed
+                && result.exit_code == Some(1)
+                && worker_has_detection(result))
+    });
+    let status = if results
+        .iter()
+        .any(|result| result.status == TaskStatus::Interrupted)
+    {
+        TaskStatus::Interrupted
+    } else if results
+        .iter()
+        .any(|result| result.status == TaskStatus::TimedOut)
+    {
+        TaskStatus::TimedOut
+    } else if incomplete_failure
+        || results
+            .iter()
+            .any(|result| result.status == TaskStatus::Error)
+    {
+        TaskStatus::Error
+    } else if has_detection {
+        TaskStatus::Failed
+    } else if results
+        .iter()
+        .all(|result| result.status == TaskStatus::Completed)
+    {
+        TaskStatus::Completed
+    } else {
+        TaskStatus::Failed
+    };
+    let exit_code = if incomplete_failure {
+        Some(2)
+    } else if has_detection {
+        Some(1)
+    } else if status == TaskStatus::Completed {
+        Some(0)
+    } else {
+        results.iter().find_map(|result| result.exit_code)
+    };
+
+    TaskResult {
+        name: "clamav".into(),
+        status,
+        pid: results.iter().find_map(|result| result.pid),
+        exit_code,
+        duration: results
+            .iter()
+            .filter(|result| result.name == "clamav-privilege-check")
+            .map(|result| result.duration)
+            .sum::<Duration>()
+            + results
+                .iter()
+                .filter(|result| result.name != "clamav-privilege-check")
+                .map(|result| result.duration)
+                .max()
+                .unwrap_or_default(),
+        stdout,
+        stderr,
+        error: (!errors.is_empty()).then(|| errors.join("; ")),
     }
+}
+
+fn worker_has_detection(result: &TaskResult) -> bool {
+    [&result.stdout, &result.stderr].iter().any(|output| {
+        String::from_utf8_lossy(output).lines().any(|line| {
+            line.rsplit_once(": ")
+                .is_some_and(|(_, verdict)| verdict.ends_with(" FOUND"))
+        })
+    })
+}
+
+pub fn classify_scan_result(
+    result: &TaskResult,
+    requested_threads: usize,
+    worker_count: usize,
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for output in [&result.stdout, &result.stderr] {
+        for line in String::from_utf8_lossy(output).lines() {
+            let Some((path, verdict)) = line.rsplit_once(": ") else {
+                continue;
+            };
+            let Some(signature) = verdict.strip_suffix(" FOUND") else {
+                continue;
+            };
+            findings.push(Finding::new(
+                FindingSeverity::Threat,
+                format!(
+                    "ClamAV reported signature {signature} in {path}; review the file manually. SimpleSecurity did not modify it."
+                ),
+            ));
+        }
+    }
+    findings.push(Finding::new(
+        FindingSeverity::Warning,
+        format!(
+            "ClamAV used up to {worker_count} concurrent scanner processes from {requested_threads} requested threads; the daemon's MaxThreads may lower effective scan parallelism and is not changed."
+        ),
+    ));
     findings
 }
 
@@ -403,13 +566,13 @@ mod tests {
     }
 
     #[test]
-    fn command_uses_only_supported_read_only_fdpass_multiscan_options() {
+    fn command_uses_read_only_fdpass_options_without_daemon_managed_multiscan() {
         let list = PathBuf::from("/tmp/a list;$(touch marker)");
-        let command = scan_command(PathBuf::from("/usr/bin/clamdscan"), &list, false);
+        let command = scan_command(PathBuf::from("/usr/bin/clamdscan"), &list, 2);
 
-        assert_eq!(command.name, "clamav");
+        assert_eq!(command.name, "clamav-worker-002");
         assert_eq!(command.program, PathBuf::from("/usr/bin/clamdscan"));
-        assert!(command.args.iter().any(|arg| arg == "--multiscan"));
+        assert!(!command.args.iter().any(|arg| arg == "--multiscan"));
         assert!(command.args.iter().any(|arg| arg == "--fdpass"));
         assert!(command.args.iter().any(|arg| arg == "--infected"));
         assert!(command.args.iter().any(|arg| arg == "--file-list"));
@@ -423,15 +586,80 @@ mod tests {
     }
 
     #[test]
+    fn worker_lists_are_private_balanced_and_cleaned_up_with_the_scan_input() {
+        let temp = TestDir::new();
+        let root = temp.path().join("root");
+        fs::create_dir(&root).unwrap();
+        for index in 0..7 {
+            fs::write(root.join(format!("file-{index}")), b"fixture").unwrap();
+        }
+        let (worker_paths, original_list) = {
+            let input =
+                ScanInput::create_with(std::slice::from_ref(&root), &[], &[], temp.path()).unwrap();
+            let workers = input.worker_lists(3).unwrap();
+            assert_eq!(workers.len(), 3);
+            assert!(workers.iter().all(|worker| {
+                fs::metadata(&worker.file_list)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777
+                    == 0o600
+            }));
+            let mut assigned = Vec::new();
+            let mut distribution = Vec::new();
+            for worker in &workers {
+                let lines = fs::read_to_string(&worker.file_list).unwrap();
+                let entries = lines.lines().collect::<Vec<_>>();
+                distribution.push(entries.len());
+                assigned.extend(entries.into_iter().map(str::to_owned));
+            }
+            distribution.sort_unstable();
+            assigned.sort_unstable();
+            assert_eq!(distribution, [2, 2, 3]);
+            assert_eq!(assigned.len(), 7);
+            assert_eq!(
+                assigned
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                7
+            );
+            let lists = workers
+                .iter()
+                .map(|worker| worker.file_list.clone())
+                .collect::<Vec<_>>();
+            (lists, input.file_list.clone())
+        };
+
+        assert!(!original_list.exists());
+        for worker in &worker_paths {
+            assert!(!worker.exists());
+        }
+    }
+
+    #[test]
+    fn worker_count_never_exceeds_requested_threads_or_file_count() {
+        assert_eq!(worker_count(0, 8), 0);
+        assert_eq!(worker_count(3, 8), 3);
+        assert_eq!(worker_count(20, 4), 4);
+        assert_eq!(worker_count(100, 100), 64);
+    }
+
+    #[test]
     fn interactive_scan_exposes_privilege_prompt() {
-        let command = scan_command(
+        let command = privilege_preflight_command();
+
+        assert_eq!(command.program, PathBuf::from("/usr/bin/sudo"));
+        assert_eq!(command.args, ["-v"]);
+        assert!(command.interactive_io);
+        assert_eq!(command.privilege, Privilege::None);
+        let scan = scan_command(
             PathBuf::from("/usr/bin/clamdscan"),
             Path::new("/tmp/list"),
-            true,
+            1,
         );
-
-        assert!(command.interactive_io);
-        assert_eq!(command.privilege, Privilege::Required);
+        assert_eq!(scan.privilege, Privilege::RequiredNonInteractive);
     }
 
     #[test]
@@ -553,6 +781,7 @@ mod tests {
                 1,
             ),
             4,
+            3,
         );
 
         assert!(findings.iter().any(|finding| {
@@ -561,7 +790,9 @@ mod tests {
                 && finding.message.contains("/tmp/eicar.com")
         }));
         assert!(findings.iter().any(|finding| {
-            finding.severity == FindingSeverity::Warning && finding.message.contains("MaxThreads")
+            finding.severity == FindingSeverity::Warning
+                && finding.message.contains("MaxThreads")
+                && finding.message.contains("3 concurrent scanner processes")
         }));
         assert_eq!(
             findings
@@ -577,6 +808,7 @@ mod tests {
         let failure = classify_scan_result(
             &result(b"", b"Could not connect to clamd\n", TaskStatus::Failed, 2),
             4,
+            4,
         );
         assert!(
             !failure
@@ -587,11 +819,45 @@ mod tests {
         let clean = classify_scan_result(
             &result(b"/tmp/clean: OK\n", b"", TaskStatus::Completed, 0),
             4,
+            4,
         );
         assert!(
             !clean
                 .iter()
                 .any(|finding| finding.severity == FindingSeverity::Threat)
         );
+    }
+
+    #[test]
+    fn aggregate_keeps_detections_when_another_worker_fails() {
+        let detected = TaskResult {
+            name: "clamav-worker-001".into(),
+            status: TaskStatus::Failed,
+            pid: Some(101),
+            exit_code: Some(1),
+            duration: Duration::from_millis(25),
+            stdout: b"/tmp/eicar: Test.Signature FOUND\n".to_vec(),
+            stderr: Vec::new(),
+            error: None,
+        };
+        let failed = TaskResult {
+            name: "clamav-worker-002".into(),
+            status: TaskStatus::Failed,
+            pid: Some(102),
+            exit_code: Some(2),
+            duration: Duration::from_millis(30),
+            stdout: Vec::new(),
+            stderr: b"cannot connect to clamd\n".to_vec(),
+            error: None,
+        };
+        let aggregate = aggregate_scan_results(&[detected, failed]);
+
+        assert_eq!(aggregate.status, TaskStatus::Error);
+        assert_eq!(aggregate.exit_code, Some(2));
+        let findings = classify_scan_result(&aggregate, 2, 2);
+        assert!(findings.iter().any(|finding| {
+            finding.severity == FindingSeverity::Threat
+                && finding.message.contains("Test.Signature")
+        }));
     }
 }

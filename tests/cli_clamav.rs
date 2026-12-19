@@ -61,6 +61,8 @@ fn clamav_scan_is_selected_and_privilege_or_daemon_failure_is_saved() {
     let target = temp.path().join("scan-only-this-directory");
     fs::create_dir_all(&target).unwrap();
     fs::write(target.join("fixture.txt"), b"harmless scan fixture").unwrap();
+    fs::write(target.join("fixture-2.txt"), b"second harmless fixture").unwrap();
+    fs::write(target.join("fixture-3.txt"), b"third harmless fixture").unwrap();
 
     let output = invoke(&temp, &target);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -68,9 +70,33 @@ fn clamav_scan_is_selected_and_privilege_or_daemon_failure_is_saved() {
 
     assert_eq!(output.status.code(), Some(2), "{stdout}\n{stderr}");
     assert!(stdout.contains(&target.display().to_string()), "{stdout}");
-    assert!(stdout.contains("clamav: Failed"), "{stdout}\n{stderr}");
-    assert!(stdout.contains("clamav.threads requests 2"), "{stdout}");
-    assert!(temp.path().join("state/simplesecurity/reports").is_dir());
+    assert!(stdout.contains("clamav: Error"), "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains("up to 2 concurrent scanner processes from 2 requested threads"),
+        "{stdout}"
+    );
+    let reports = temp.path().join("state/simplesecurity/reports");
+    assert!(reports.is_dir());
+    let report_directory = fs::read_dir(reports)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(report_directory.join("report.json")).unwrap()).unwrap();
+    assert_eq!(
+        manifest["checks"][0]["processes"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        manifest["checks"][0]["processes"][0]["name"],
+        "clamav-worker-001"
+    );
+    assert_eq!(
+        manifest["checks"][0]["processes"][1]["name"],
+        "clamav-worker-002"
+    );
 }
 
 #[test]

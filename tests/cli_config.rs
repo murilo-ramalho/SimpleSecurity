@@ -294,6 +294,15 @@ fn zero_threads_and_zero_journal_window_are_rejected_in_configuration() {
     assert_eq!(threads.status.code(), Some(2));
     assert!(error(&threads).contains("threads must be greater than zero"));
 
+    fs::write(temp.config(), "[clamav]\nthreads = 65\n").unwrap();
+    let excessive_threads = invoke(&[
+        "--config",
+        temp.config().to_str().unwrap(),
+        "--config-check",
+    ]);
+    assert_eq!(excessive_threads.status.code(), Some(2));
+    assert!(error(&excessive_threads).contains("cannot exceed 64"));
+
     fs::write(temp.config(), "[journalctl]\nsince_hours = 0\n").unwrap();
     let hours = invoke(&[
         "--config",
@@ -321,6 +330,11 @@ fn conflicting_profiles_and_zero_threads_are_rejected() {
     assert_eq!(conflict.status.code(), Some(2));
     let threads = invoke(&["--threads", "0", "--plan"]);
     assert_eq!(threads.status.code(), Some(2));
+    assert!(error(&threads).contains("invalid value"));
+
+    let excessive_threads = invoke(&["--threads", "65", "--plan"]);
+    assert_eq!(excessive_threads.status.code(), Some(2));
+    assert!(error(&excessive_threads).contains("cannot exceed 64"));
 }
 
 #[test]

@@ -8,6 +8,8 @@ use std::{
 
 use crate::cli::Tool;
 
+pub const MAX_CLAMAV_THREADS: usize = 64;
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Profile {
@@ -147,6 +149,11 @@ impl Config {
             .map_err(|error| format!("invalid config {}: {error}", path.display()))?;
         if config.clamav.threads == 0 {
             return Err("invalid config: clamav.threads must be greater than zero".into());
+        }
+        if config.clamav.threads > MAX_CLAMAV_THREADS {
+            return Err(format!(
+                "invalid config: clamav.threads cannot exceed {MAX_CLAMAV_THREADS}"
+            ));
         }
         if !config.clamav.signature_directory.is_absolute() {
             return Err("invalid config: clamav.signature_directory must be absolute".into());

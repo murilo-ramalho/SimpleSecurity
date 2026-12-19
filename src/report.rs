@@ -80,6 +80,28 @@ pub struct CheckReport {
     pub error: Option<String>,
     pub note: Option<String>,
     pub findings: Vec<Finding>,
+    #[serde(default)]
+    pub processes: Vec<SubprocessReport>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SubprocessReport {
+    pub name: String,
+    pub status: String,
+    pub pid: Option<u32>,
+    pub duration_ms: u128,
+    pub exit_code: Option<i32>,
+    pub stdout_file: String,
+    pub stderr_file: String,
+    pub error: Option<String>,
+}
+
+pub struct ParallelExecution<'a> {
+    pub check_name: &'a str,
+    pub commands: &'a [CommandSpec],
+    pub max_parallel: usize,
+    pub preflight: Option<CommandSpec>,
+    pub aggregate: fn(&[TaskResult]) -> TaskResult,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -234,6 +256,7 @@ impl ReportStore {
                     error: None,
                     note: None,
                     findings: Vec::new(),
+                    processes: Vec::new(),
                 })
                 .collect(),
             summary: ReportSummary::default(),
@@ -348,6 +371,20 @@ impl ReportWriter {
         runner: &Runner,
         commands: &[CommandSpec],
         cancellation: &CancellationToken,
+        classify: F,
+    ) -> Result<Vec<TaskResult>, String>
+    where
+        F: FnMut(&TaskResult) -> Vec<Finding>,
+    {
+        self.execute_sequence_with_parallel(runner, commands, cancellation, None, classify)
+    }
+
+    pub fn execute_sequence_with_parallel<F>(
+        &mut self,
+        runner: &Runner,
+        commands: &[CommandSpec],
+        cancellation: &CancellationToken,
+        parallel: Option<ParallelExecution<'_>>,
         mut classify: F,
     ) -> Result<Vec<TaskResult>, String>
     where
@@ -369,8 +406,49 @@ impl ReportWriter {
             return Err("report checks must match the command sequence".into());
         }
 
+        if let Some(parallel) = &parallel {
+            if parallel.max_parallel == 0 || parallel.commands.is_empty() {
+                return Err(
+                    "parallel execution needs commands and a positive process limit".into(),
+                );
+            }
+            if !commands
+                .iter()
+                .any(|command| command.name == parallel.check_name)
+            {
+                return Err("parallel check is not present in the report command sequence".into());
+            }
+        }
+
         let mut results = Vec::with_capacity(commands.len());
         for command in commands {
+            if let Some(parallel) = parallel
+                .as_ref()
+                .filter(|parallel| parallel.check_name == command.name)
+            {
+                self.start_check(&command.name, None)?;
+                let mut subprocess_results = Vec::new();
+                let can_run_workers = if let Some(preflight) = &parallel.preflight {
+                    let result = runner.run_one(preflight, cancellation);
+                    let succeeded =
+                        result.status == TaskStatus::Completed && result.exit_code == Some(0);
+                    subprocess_results.push(result);
+                    succeeded
+                } else {
+                    true
+                };
+                if can_run_workers {
+                    subprocess_results.extend(runner.run_bounded_parallel(
+                        parallel.commands,
+                        parallel.max_parallel,
+                        cancellation,
+                    ));
+                }
+                let result = (parallel.aggregate)(&subprocess_results);
+                self.record_parallel_result(&result, &subprocess_results, classify(&result))?;
+                results.push(result);
+                continue;
+            }
             let mut start_error = None;
             let result = {
                 let mut observer = |event: &ProcessEvent| {
@@ -457,6 +535,43 @@ impl ReportWriter {
         check.stderr_file = Some(stderr_file);
         check.error = result.error.clone();
         check.findings = findings;
+        self.persist()
+    }
+
+    pub fn record_parallel_result(
+        &mut self,
+        result: &TaskResult,
+        subprocesses: &[TaskResult],
+        findings: Vec<Finding>,
+    ) -> Result<(), String> {
+        let index = self
+            .report
+            .checks
+            .iter()
+            .position(|check| {
+                check.name == result.name
+                    && matches!(check.status, CheckStatus::Pending | CheckStatus::Running)
+            })
+            .ok_or_else(|| format!("no pending or running check named {}", result.name))?;
+        let mut process_reports = Vec::with_capacity(subprocesses.len());
+        for (worker_index, subprocess) in subprocesses.iter().enumerate() {
+            let stdout_file = format!("check-{index:03}-worker-{worker_index:03}-stdout.bin");
+            let stderr_file = format!("check-{index:03}-worker-{worker_index:03}-stderr.bin");
+            write_private_file(&self.directory.join(&stdout_file), &subprocess.stdout)?;
+            write_private_file(&self.directory.join(&stderr_file), &subprocess.stderr)?;
+            process_reports.push(SubprocessReport {
+                name: subprocess.name.clone(),
+                status: format!("{:?}", subprocess.status),
+                pid: subprocess.pid,
+                duration_ms: subprocess.duration.as_millis(),
+                exit_code: subprocess.exit_code,
+                stdout_file,
+                stderr_file,
+                error: subprocess.error.clone(),
+            });
+        }
+        self.record_result(result, findings)?;
+        self.report.checks[index].processes = process_reports;
         self.persist()
     }
 

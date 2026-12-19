@@ -206,6 +206,51 @@ fn command_arguments_are_passed_as_distinct_argv_entries() {
 }
 
 #[test]
+fn bounded_parallel_runner_never_exceeds_the_requested_process_limit() {
+    let temp = TestDir::new();
+    let lock_dir = temp.path();
+    let script = r#"
+lock="$1/lock"
+while ! mkdir "$lock" 2>/dev/null; do sleep 0.005; done
+active=$(cat "$1/active" 2>/dev/null || printf 0)
+active=$((active + 1))
+printf '%s' "$active" > "$1/active"
+maximum=$(cat "$1/maximum" 2>/dev/null || printf 0)
+if [ "$active" -gt "$maximum" ]; then printf '%s' "$active" > "$1/maximum"; fi
+rmdir "$lock"
+sleep 0.08
+while ! mkdir "$lock" 2>/dev/null; do sleep 0.005; done
+active=$(cat "$1/active")
+printf '%s' "$((active - 1))" > "$1/active"
+rmdir "$lock"
+printf '%s' "$2"
+"#;
+    let tasks = (0..8)
+        .map(|index| {
+            let index_arg = index.to_string();
+            CommandSpec::new(format!("worker-{index}"), "/bin/sh").args([
+                "-c",
+                script,
+                "runner-test",
+                lock_dir.to_str().unwrap(),
+                index_arg.as_str(),
+            ])
+        })
+        .collect::<Vec<_>>();
+
+    let results = Runner::default().run_bounded_parallel(&tasks, 3, &CancellationToken::new());
+
+    assert_eq!(results.len(), tasks.len());
+    assert!(
+        results
+            .iter()
+            .all(|result| result.status == TaskStatus::Completed)
+    );
+    assert_eq!(fs::read_to_string(lock_dir.join("maximum")).unwrap(), "3");
+    assert_eq!(fs::read_to_string(lock_dir.join("active")).unwrap(), "0");
+}
+
+#[test]
 fn interactive_task_is_still_tracked_and_captures_streamed_output() {
     let runner = Runner::new("/usr/bin/sudo");
     let task = shell(

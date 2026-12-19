@@ -150,6 +150,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
         config.general.interactive = false;
     }
     if let Some(threads) = cli.threads {
+        if threads.get() > config::MAX_CLAMAV_THREADS {
+            return Err(format!(
+                "--threads cannot exceed {}",
+                config::MAX_CLAMAV_THREADS
+            ));
+        }
         config.clamav.threads = threads.get();
     }
     if cli.update_only {

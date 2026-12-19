@@ -4,8 +4,8 @@ use std::{
     path::PathBuf,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -198,6 +198,76 @@ impl Runner {
         cancellation: &CancellationToken,
     ) -> Vec<TaskResult> {
         self.run_sequence_with(commands, cancellation, |_| {})
+    }
+
+    pub fn run_bounded_parallel(
+        &self,
+        tasks: &[CommandSpec],
+        max_parallel: usize,
+        cancellation: &CancellationToken,
+    ) -> Vec<TaskResult> {
+        if tasks.is_empty() {
+            return Vec::new();
+        }
+        if max_parallel == 0 {
+            return tasks
+                .iter()
+                .map(|task| {
+                    TaskResult::not_started(
+                        &task.name,
+                        TaskStatus::Error,
+                        "parallel process limit must be greater than zero",
+                    )
+                })
+                .collect();
+        }
+
+        let next_task = AtomicUsize::new(0);
+        let results = (0..tasks.len())
+            .map(|_| Mutex::new(None))
+            .collect::<Vec<_>>();
+        thread::scope(|scope| {
+            for _ in 0..max_parallel.min(tasks.len()) {
+                scope.spawn(|| {
+                    loop {
+                        let index = next_task.fetch_add(1, Ordering::Relaxed);
+                        let Some(task) = tasks.get(index) else {
+                            break;
+                        };
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            self.run_one(task, cancellation)
+                        }))
+                        .unwrap_or_else(|_| {
+                            TaskResult::not_started(
+                                &task.name,
+                                TaskStatus::Error,
+                                "parallel worker panicked before returning a process result",
+                            )
+                        });
+                        *results[index]
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(result);
+                    }
+                });
+            }
+        });
+
+        results
+            .into_iter()
+            .zip(tasks)
+            .map(|(result, task)| {
+                result
+                    .into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(|| {
+                        TaskResult::not_started(
+                            &task.name,
+                            TaskStatus::Error,
+                            "parallel worker exited without a process result",
+                        )
+                    })
+            })
+            .collect()
     }
 
     pub fn run_sequence_with<F>(

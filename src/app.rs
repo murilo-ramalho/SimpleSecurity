@@ -5,8 +5,9 @@ use crate::{
     install::{self, confirm_install},
 };
 use simplesecurity::{
+    report::ParallelExecution,
     report::{ReportStore, ReportWriter},
-    runner::{CancellationToken, Runner, TaskStatus},
+    runner::{CancellationToken, CommandSpec, Runner, TaskStatus},
 };
 use std::{
     io::{self, IsTerminal},
@@ -170,6 +171,9 @@ fn run_tools_audit_mode(
 
     let mut commands = Vec::new();
     let mut clamav_input = None;
+    let mut clamav_worker_commands = None;
+    let mut _clamav_worker_lists = Vec::new();
+    let mut clamav_worker_count = 0;
     for (tool, package, _, _, initial_program) in details {
         let check_name = if update_only && tool == Tool::Freshclam {
             "freshclam-update".to_owned()
@@ -229,13 +233,34 @@ fn run_tools_audit_mode(
                     report.skip_check(&check_name, reason)?;
                     continue;
                 }
-                let command = crate::checks::clamav::scan_command(
-                    program,
-                    &input.file_list,
-                    config.general.interactive,
+                let worker_lists = match input.worker_lists(config.clamav.threads) {
+                    Ok(lists) => lists,
+                    Err(reason) => {
+                        report.skip_check(&check_name, reason)?;
+                        continue;
+                    }
+                };
+                clamav_worker_count = worker_lists.len();
+                println!(
+                    "ClamAV will use up to {clamav_worker_count} concurrent scanner processes (requested {}).",
+                    config.clamav.threads
                 );
+                clamav_worker_commands = Some(
+                    worker_lists
+                        .iter()
+                        .enumerate()
+                        .map(|(index, worker)| {
+                            crate::checks::clamav::scan_command(
+                                program.clone(),
+                                &worker.file_list,
+                                index + 1,
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                );
+                _clamav_worker_lists = worker_lists;
                 clamav_input = Some(input);
-                command
+                CommandSpec::new("clamav", program)
             }
             Tool::Freshclam if update_only => {
                 crate::checks::freshclam::update_command(program, config.general.interactive)
@@ -268,14 +293,31 @@ fn run_tools_audit_mode(
     if commands.is_empty() {
         report.complete()?;
     } else {
-        report.execute_sequence(
+        let parallel = clamav_worker_commands
+            .as_ref()
+            .map(|worker_commands| ParallelExecution {
+                check_name: "clamav",
+                commands: worker_commands,
+                max_parallel: config.clamav.threads,
+                preflight: if config.general.interactive && io::stdin().is_terminal() {
+                    Some(crate::checks::clamav::privilege_preflight_command())
+                } else {
+                    None
+                },
+                aggregate: crate::checks::clamav::aggregate_scan_results,
+            });
+        report.execute_sequence_with_parallel(
             &Runner::default(),
             &commands,
             &cancellation,
+            parallel,
             |result| match result.name.as_str() {
                 "clamav" => {
-                    let mut findings =
-                        crate::checks::clamav::classify_scan_result(result, config.clamav.threads);
+                    let mut findings = crate::checks::clamav::classify_scan_result(
+                        result,
+                        config.clamav.threads,
+                        clamav_worker_count,
+                    );
                     if let Some(input) = &clamav_input {
                         findings.extend(input.findings.clone());
                     }
