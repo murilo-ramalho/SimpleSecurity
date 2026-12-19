@@ -91,6 +91,7 @@ impl Tools {
 #[serde(default, deny_unknown_fields)]
 pub struct Clamav {
     pub threads: usize,
+    pub signature_directory: PathBuf,
     pub paths: Vec<PathBuf>,
     pub exclude: Vec<PathBuf>,
 }
@@ -99,6 +100,7 @@ impl Default for Clamav {
     fn default() -> Self {
         Self {
             threads: 4,
+            signature_directory: PathBuf::from("/var/lib/clamav"),
             paths: ["/etc", "/usr", "/boot", "/opt", "/var/lib/pacman/local"]
                 .into_iter()
                 .map(PathBuf::from)
@@ -145,6 +147,9 @@ impl Config {
             .map_err(|error| format!("invalid config {}: {error}", path.display()))?;
         if config.clamav.threads == 0 {
             return Err("invalid config: clamav.threads must be greater than zero".into());
+        }
+        if !config.clamav.signature_directory.is_absolute() {
+            return Err("invalid config: clamav.signature_directory must be absolute".into());
         }
         if config.journalctl.since_hours == 0 {
             return Err("invalid config: journalctl.since_hours must be greater than zero".into());
@@ -198,8 +203,8 @@ pub fn display(config: &Config) -> String {
         output.push_str(&format!("{} = {}\n", tool, config.tools.enabled(tool)));
     }
     output.push_str(&format!(
-        "paths = {:?}\nexclude = {:?}\n",
-        config.clamav.paths, config.clamav.exclude
+        "signature_directory = {:?}\npaths = {:?}\nexclude = {:?}\n",
+        config.clamav.signature_directory, config.clamav.paths, config.clamav.exclude
     ));
     output
 }
@@ -233,6 +238,7 @@ journalctl = true
 
 [clamav]
 threads = 4
+signature_directory = "/var/lib/clamav"
 paths = ["/etc", "/usr", "/boot", "/opt", "/var/lib/pacman/local"]
 exclude = ["/var/cache", "/proc", "/sys", "/dev", "/run"]
 

@@ -75,6 +75,33 @@ fn config_show_displays_defaults_when_config_file_is_missing() {
     assert!(shown.contains("profile = default"));
     assert!(shown.contains("clamav = true"));
     assert!(shown.contains("threads = 4"));
+    assert!(shown.contains("signature_directory = \"/var/lib/clamav\""));
+}
+
+#[test]
+fn signature_directory_can_be_customized_but_must_be_absolute() {
+    let temp = TestDir::new();
+    fs::write(
+        temp.config(),
+        "[clamav]\nsignature_directory = '/tmp/isolated-signatures'\n",
+    )
+    .unwrap();
+    let shown = invoke(&["--config", temp.config().to_str().unwrap(), "--config-show"]);
+    assert!(shown.status.success(), "{}", error(&shown));
+    assert!(text(&shown).contains("/tmp/isolated-signatures"));
+
+    fs::write(
+        temp.config(),
+        "[clamav]\nsignature_directory = 'relative/signatures'\n",
+    )
+    .unwrap();
+    let invalid = invoke(&[
+        "--config",
+        temp.config().to_str().unwrap(),
+        "--config-check",
+    ]);
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(error(&invalid).contains("signature_directory must be absolute"));
 }
 
 #[test]

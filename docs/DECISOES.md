@@ -26,7 +26,7 @@ Argumentos da CLI prevalecem sobre o arquivo do usuário, que prevalece sobre os
 
 Oferecer `--config-init` sem sobrescrita, `--config-show` para consultar valores efetivos e `--config-check` para validar. Configuração inválida impede iniciar a auditoria.
 
-Cada ferramenta terá seção própria com `enabled`. Expor opções suportadas e validadas, incluindo caminhos e exclusões do ClamAV, concorrência, detalhes do Pacman, saída do UFW, escopo do SS e janela do Journalctl. Não oferecer argumentos arbitrários perigosos. Testar cada configuração em ambiente temporário isolado.
+Cada ferramenta terá seção própria com `enabled`. Expor opções suportadas e validadas, incluindo diretório de assinaturas para leitura e caminhos/exclusões do ClamAV, concorrência, detalhes do Pacman, saída do UFW, escopo do SS e janela do Journalctl. Não oferecer argumentos arbitrários perigosos. Testar cada configuração em ambiente temporário isolado.
 
 ## ClamAV
 
@@ -38,9 +38,9 @@ Medir progresso por arquivos processados sobre arquivos enumerados quando houver
 
 ## Assinaturas
 
-`security` consulta versão e idade locais. `--update` atualiza assinaturas e executa auditoria, enquanto `--update-only` somente atualiza. Atualização e download exigem ação explícita e acesso à rede.
+`security --tool freshclam` consulta a versão e os horários locais dos arquivos de assinatura, sem rede ou escrita. O caminho padrão é `/var/lib/clamav`, configurável por `[clamav].signature_directory`; após 48 horas sem atualização local, exibir aviso. Essa verificação não valida assinatura digital nem compara com o servidor. As opções planejadas `--update` e `--update-only` devem manter a atualização como ação explícita e usar as configurações nativas do FreshClam.
 
-Adotar aviso configurável após 48 horas. Oferecer atualização se a base estiver antiga, ausente ou inutilizável. Uma base válida pode ser usada após recusa, registrando a limitação. Sem base utilizável, ignorar a varredura e registrar auditoria incompleta. Verificar atualização em andamento para evitar concorrência. Idade local não comprova atualidade em relação ao servidor.
+O limite fixo de aviso após 48 horas e a inspeção local estão implementados. Ainda oferecer atualização se a base estiver antiga, ausente ou inutilizável somente após adicionar ação explícita. Uma base válida pode ser usada após recusa, registrando a limitação. Sem base utilizável, ignorar a varredura e registrar auditoria incompleta. Verificar atualização em andamento para evitar concorrência. Idade local não comprova atualidade em relação ao servidor.
 
 ## Relatórios e acompanhamento
 

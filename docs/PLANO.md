@@ -31,7 +31,7 @@ Cada adaptador verifica suas dependências e permissões, executa somente os com
 
 | Ferramenta | Verificação proposta e interpretação |
 | --- | --- |
-| FreshClam | Consultar versão e idade das assinaturas locais. Oferecer atualização apenas por opção explícita: ela acessa a rede e modifica a base. Idade local não comprova que a base é a mais recente. |
+| FreshClam | A primeira integração consulta `freshclam --version` e estima a idade dos arquivos locais `.cvd`/`.cld`, sem acessar rede ou modificar a base. A atualização ainda deve exigir opção explícita; idade local não comprova que a base é a mais recente. |
 | ClamAV | Varredura por `clamd` e `clamdscan`, com paralelismo quando disponível. Registrar detecções, arquivos inacessíveis e erros separadamente. Não usar opções de remoção, movimentação ou quarentena. |
 | Rkhunter | Planejar `rkhunter --check --skip-keypress --nocolors`; preservar saída e tratar indícios como avisos para investigação. Um código diferente de zero pode indicar aviso ou erro. |
 | Lynis | Planejar `lynis audit system --quick`; preservar avisos e sugestões, distinguindo-os de falhas de execução. |
@@ -43,7 +43,7 @@ Cada adaptador verifica suas dependências e permissões, executa somente os com
 | Loginctl | Listar sessões disponíveis; não interpretar uma sessão desconhecida automaticamente como comprometimento. |
 | Journalctl | Consultar registros de autenticação em uma janela documentada; registrar insuficiência de acesso e cobertura parcial. |
 
-Os comandos UFW (`ufw status verbose`) e SS (`ss -H -a -n -t -u -p`) foram validados nos manuais do Arch. `pacman -Qkk` e suas opções de verificação foram conferidos no manual do Arch. O pacote oficial `opensnitch` confirma a unidade `opensnitchd.service`; `systemctl show`, `list-units`, `loginctl list-sessions` e as opções usadas de `journalctl` foram conferidos na documentação oficial do systemd/Arch. FreshClam segue pendente. As integrações de Pacman, Loginctl e Journalctl ainda exigem validação em sistema Arch instalado; a consulta de logs pode revelar dados sensíveis e variar conforme distribuição e configuração.
+Os comandos UFW (`ufw status verbose`) e SS (`ss -H -a -n -t -u -p`) foram validados nos manuais do Arch. `pacman -Qkk` e suas opções de verificação foram conferidos no manual do Arch. O pacote oficial `opensnitch` confirma a unidade `opensnitchd.service`; `systemctl show`, `list-units`, `loginctl list-sessions` e as opções usadas de `journalctl` foram conferidos na documentação oficial do systemd/Arch. As opções `freshclam --version` e o diretório de assinaturas foram conferidos nos manuais oficiais do ClamAV. A consulta local não comprova atualidade em relação ao servidor. As integrações de Pacman, Loginctl e Journalctl ainda exigem validação em sistema Arch instalado; a consulta de logs pode revelar dados sensíveis e variar conforme distribuição e configuração.
 
 ## Configuração das ferramentas
 
@@ -139,7 +139,7 @@ Referências do ambiente estão na [documentação de execução Docker](https:/
 | 2 concluída | Executor sequencial validado em Docker, com captura simultânea, falhas, timeout, cancelamento, argumentos seguros e wrapper de privilégio simulado; 32 testes passaram e `security --help` executou no container. | `feat: add sequential process runner` |
 | 3 concluída | Relatórios incrementais, saída binária privada, resumo conservador, códigos 0/1/2/3/4/130/143, consulta de `--report` e execução sequencial simulada com falha/interrupção. Os 50 testes passaram em Docker. | `feat: add incremental audit reports` |
 | 4 em andamento | Catálogo de dependências, `security --doctor`, adaptadores Pacman, UFW, OpenSnitch, SS, Systemctl, Loginctl e Journalctl e coordenador sequencial concluídos. Pacman verifica arquivos de pacotes com `-Qkk`; OpenSnitch consulta somente `opensnitchd.service`; Systemctl lista serviços ativos; Loginctl lista sessões; Journalctl filtra facilities `auth` e `authpriv` em janela configurável e solicita elevação no subprocesso. Pendentes: validação em VM Arch das verificações de integridade, serviço, firewall e journal. O container não valida o estado do host. | `feat: audit pacman integrity` |
-| 5 | ClamAV e assinaturas. Demonstrar fila limitada, exclusões, permissões, daemon próprio e preexistente, limpeza e atualização simulada. Complementar com integração real isolada quando possível. | `feat: add controlled clamav scanning` |
+| 5 em andamento | Primeira etapa: status local do FreshClam e idade aproximada das assinaturas, sem rede ou escrita. Pendentes: atualização explícita, varredura ClamAV com paralelismo mensurado, daemon próprio/preexistente, exclusões, permissões e limpeza. | `feat: report local clamav signature age` |
 | 6 | Interface, perfis integrados, instalação e documentação final. Demonstrar uma execução completa em cenário controlado, revisão de logs e suíte aprovada. Preparar empacotamento sem publicar. | `docs: document verified usage and installation` |
 
 Cada fase pode gerar vários commits focados, com documentação acompanhando o código. Antes de cada commit, revisar `git status` e o diff, incluir apenas arquivos da entrega e preservar alterações preexistentes do usuário. Commits são feitos no repositório local pelo agente, fora do container de testes, que não recebe `.git`.

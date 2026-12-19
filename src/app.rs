@@ -24,6 +24,12 @@ pub fn print_plan(config: &Config, profile: Profile, selected: &[Tool]) {
     for tool in &tools {
         println!("  {tool}");
     }
+    if tools.contains(&Tool::Freshclam) {
+        println!(
+            "signature directory = {}",
+            config.clamav.signature_directory.display()
+        );
+    }
     if !tools.contains(&Tool::Clamav) {
         return;
     }
@@ -95,6 +101,15 @@ pub fn run_tools_audit(
         .map_err(|error| format!("cannot install signal handlers: {error}"))?;
     let journal_window_hours =
         crate::checks::journalctl::effective_window_hours(profile, config.journalctl.since_hours);
+    let freshclam_status = details
+        .iter()
+        .any(|(tool, _, _, _, program)| *tool == Tool::Freshclam && program.is_some())
+        .then(|| {
+            crate::checks::freshclam::inspect_signature_directory(
+                &config.clamav.signature_directory,
+                std::time::SystemTime::now(),
+            )
+        });
     let store = ReportStore::from_environment()?;
     let mut check_names = Vec::new();
     let mut scopes = Vec::new();
@@ -107,6 +122,11 @@ pub fn run_tools_audit(
             format!(
                 "System authentication journal events (auth/authpriv), last {journal_window_hours} hours"
             )
+        } else if *tool == Tool::Freshclam {
+            freshclam_status
+                .as_ref()
+                .map(|status| status.scope.clone())
+                .unwrap_or_else(|| (*scope).to_owned())
         } else {
             (*scope).to_owned()
         });
@@ -137,6 +157,7 @@ pub fn run_tools_audit(
 
         println!("Checking {check_name}...");
         let command = match tool {
+            Tool::Freshclam => crate::checks::freshclam::version_command(program),
             Tool::Ufw => crate::checks::ufw::status_command(program),
             Tool::Pacman => crate::checks::pacman::package_integrity_command(program),
             Tool::Opensnitch => {
@@ -169,6 +190,10 @@ pub fn run_tools_audit(
             &commands,
             &cancellation,
             |result| match result.name.as_str() {
+                "freshclam" => freshclam_status
+                    .as_ref()
+                    .map(|status| status.findings.clone())
+                    .unwrap_or_default(),
                 "ufw" => crate::checks::ufw::classify_status(result),
                 "pacman" => crate::checks::pacman::classify_integrity_result(result),
                 "opensnitch" => crate::checks::opensnitch::classify_service_status(result),
@@ -185,6 +210,11 @@ pub fn run_tools_audit(
 
 fn tool_details(tool: Tool) -> Result<(&'static str, &'static str, &'static str), String> {
     match tool {
+        Tool::Freshclam => Ok((
+            "clamav",
+            "freshclam",
+            "FreshClam version and local signature database age",
+        )),
         Tool::Pacman => Ok((
             "pacman",
             "pacman",

@@ -1,7 +1,7 @@
 # The runner resolves the base tag to an immutable digest before building.
 ARG BASE_IMAGE=archlinux@sha256:77c25013573c376b92eb96021aa0e2920d7430c0cb81c44dcfe98838d4b05b4a
 FROM ${BASE_IMAGE}
-RUN pacman -Syu --noconfirm --needed rust && pacman -Scc --noconfirm
+RUN pacman -Syu --noconfirm --needed rust clamav && pacman -Scc --noconfirm
 RUN useradd --create-home --uid 10001 developer
 WORKDIR /workspace
 COPY --chown=10001:10001 . .

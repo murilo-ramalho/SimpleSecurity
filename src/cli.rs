@@ -187,6 +187,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
             !matches!(
                 tool,
                 Tool::Ufw
+                    | Tool::Freshclam
                     | Tool::Pacman
                     | Tool::Opensnitch
                     | Tool::Ss
@@ -212,6 +213,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
             !matches!(
                 tool,
                 Tool::Ufw
+                    | Tool::Freshclam
                     | Tool::Pacman
                     | Tool::Opensnitch
                     | Tool::Ss

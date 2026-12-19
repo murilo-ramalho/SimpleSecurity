@@ -90,7 +90,7 @@ fn selected_checks_reject_unimplemented_tools_before_creating_a_report() {
             "--tool",
             "ufw",
             "--tool",
-            "freshclam",
+            "clamav",
             "--config",
             config.to_str().unwrap(),
         ],
@@ -99,7 +99,7 @@ fn selected_checks_reject_unimplemented_tools_before_creating_a_report() {
     );
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("freshclam"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("clamav"));
     assert!(!temp.path().join("state/simplesecurity/reports").exists());
 }
 
