@@ -73,6 +73,19 @@ pub fn run_tools_audit(
     profile: Profile,
     tools: &[Tool],
 ) -> Result<ExitCode, String> {
+    run_tools_audit_mode(config, profile, tools, false)
+}
+
+pub fn run_freshclam_update(config: &Config) -> Result<ExitCode, String> {
+    run_tools_audit_mode(config, Profile::Default, &[Tool::Freshclam], true)
+}
+
+fn run_tools_audit_mode(
+    config: &Config,
+    profile: Profile,
+    tools: &[Tool],
+    update_only: bool,
+) -> Result<ExitCode, String> {
     if unsafe { libc::geteuid() } == 0 {
         return Err(
             "run security as a regular user; privileges are requested for individual checks".into(),
@@ -101,15 +114,19 @@ pub fn run_tools_audit(
         .map_err(|error| format!("cannot install signal handlers: {error}"))?;
     let journal_window_hours =
         crate::checks::journalctl::effective_window_hours(profile, config.journalctl.since_hours);
-    let freshclam_status = details
-        .iter()
-        .any(|(tool, _, _, _, program)| *tool == Tool::Freshclam && program.is_some())
+    let freshclam_status = (!update_only)
         .then(|| {
-            crate::checks::freshclam::inspect_signature_directory(
-                &config.clamav.signature_directory,
-                std::time::SystemTime::now(),
-            )
-        });
+            details
+                .iter()
+                .any(|(tool, _, _, _, program)| *tool == Tool::Freshclam && program.is_some())
+                .then(|| {
+                    crate::checks::freshclam::inspect_signature_directory(
+                        &config.clamav.signature_directory,
+                        std::time::SystemTime::now(),
+                    )
+                })
+        })
+        .flatten();
     let store = ReportStore::from_environment()?;
     let mut check_names = Vec::new();
     let mut scopes = Vec::new();
@@ -117,11 +134,17 @@ pub fn run_tools_audit(
         if program.is_none() {
             check_names.push(format!("{tool}-install"));
         }
-        check_names.push(tool.to_string());
+        check_names.push(if update_only && *tool == Tool::Freshclam {
+            "freshclam-update".to_owned()
+        } else {
+            tool.to_string()
+        });
         scopes.push(if *tool == Tool::Journalctl {
             format!(
                 "System authentication journal events (auth/authpriv), last {journal_window_hours} hours"
             )
+        } else if update_only && *tool == Tool::Freshclam {
+            "Explicit FreshClam signature database update using the native FreshClam configuration".to_owned()
         } else if *tool == Tool::Freshclam {
             freshclam_status
                 .as_ref()
@@ -135,8 +158,12 @@ pub fn run_tools_audit(
 
     let mut commands = Vec::new();
     for (tool, package, _, _, initial_program) in details {
-        let check_name = tool.to_string();
-        let install_name = format!("{check_name}-install");
+        let check_name = if update_only && tool == Tool::Freshclam {
+            "freshclam-update".to_owned()
+        } else {
+            tool.to_string()
+        };
+        let install_name = format!("{}-install", tool);
         let prepared = prepare_dependency(
             config,
             &mut report,
@@ -157,6 +184,9 @@ pub fn run_tools_audit(
 
         println!("Checking {check_name}...");
         let command = match tool {
+            Tool::Freshclam if update_only => {
+                crate::checks::freshclam::update_command(program, config.general.interactive)
+            }
             Tool::Freshclam => crate::checks::freshclam::version_command(program),
             Tool::Ufw => crate::checks::ufw::status_command(program),
             Tool::Pacman => crate::checks::pacman::package_integrity_command(program),

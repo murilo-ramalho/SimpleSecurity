@@ -6,7 +6,7 @@ use std::{
 
 use simplesecurity::{
     report::{Finding, FindingSeverity},
-    runner::CommandSpec,
+    runner::{CommandSpec, Privilege},
 };
 
 pub const STALE_AFTER: Duration = Duration::from_secs(48 * 60 * 60);
@@ -19,6 +19,20 @@ pub struct SignatureStatus {
 
 pub fn version_command(program: PathBuf) -> CommandSpec {
     CommandSpec::new("freshclam", program).args(["--version"])
+}
+
+pub fn update_command(program: PathBuf, interactive: bool) -> CommandSpec {
+    let privilege = if interactive {
+        Privilege::Required
+    } else {
+        Privilege::RequiredNonInteractive
+    };
+    let command = CommandSpec::new("freshclam-update", program).privileged(privilege);
+    if interactive {
+        command.interactive_io()
+    } else {
+        command
+    }
 }
 
 pub fn inspect_signature_directory(directory: &Path, now: SystemTime) -> SignatureStatus {
@@ -157,6 +171,25 @@ mod tests {
         assert_eq!(command.program, PathBuf::from("/usr/bin/freshclam"));
         assert_eq!(command.args, ["--version"]);
         assert_eq!(command.privilege, simplesecurity::runner::Privilege::None);
+    }
+
+    #[test]
+    fn explicit_update_uses_native_config_one_shot_mode_and_required_privilege() {
+        let command = update_command(PathBuf::from("/usr/bin/freshclam"), true);
+
+        assert_eq!(command.name, "freshclam-update");
+        assert_eq!(command.program, PathBuf::from("/usr/bin/freshclam"));
+        assert!(command.args.is_empty());
+        assert_eq!(command.privilege, Privilege::Required);
+        assert!(command.interactive_io);
+    }
+
+    #[test]
+    fn noninteractive_update_never_prompts_for_privilege() {
+        let command = update_command(PathBuf::from("/usr/bin/freshclam"), false);
+
+        assert_eq!(command.privilege, Privilege::RequiredNonInteractive);
+        assert!(!command.interactive_io);
     }
 
     #[test]

@@ -66,6 +66,14 @@ pub struct Cli {
     network: bool,
     #[arg(long)]
     threads: Option<NonZeroUsize>,
+    #[arg(
+        long,
+        conflicts_with_all = [
+            "full", "network", "threads", "paths", "plan", "doctor", "report",
+            "config_init", "config_show", "config_check"
+        ]
+    )]
+    update_only: bool,
     #[arg(long = "tool", value_enum, action = clap::ArgAction::Append)]
     tools: Vec<Tool>,
     #[arg(long = "path", action = clap::ArgAction::Append)]
@@ -143,6 +151,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
     }
     if let Some(threads) = cli.threads {
         config.clamav.threads = threads.get();
+    }
+    if cli.update_only {
+        if cli.tools.iter().any(|tool| *tool != Tool::Freshclam) {
+            return Err("--update-only only supports FreshClam".into());
+        }
+        return app::run_freshclam_update(&config);
     }
     let has_selected_paths = !cli.paths.is_empty();
     if !cli.paths.is_empty() {

@@ -15,6 +15,7 @@ use std::{
 pub enum Privilege {
     None,
     Required,
+    RequiredNonInteractive,
 }
 
 #[derive(Clone, Debug)]
@@ -272,8 +273,11 @@ impl Runner {
 
         let mut command = match task.privilege {
             Privilege::None => Command::new(&task.program),
-            Privilege::Required => {
+            Privilege::Required | Privilege::RequiredNonInteractive => {
                 let mut command = Command::new(&self.privilege_program);
+                if task.privilege == Privilege::RequiredNonInteractive {
+                    command.arg("-n");
+                }
                 command.arg("--").arg(&task.program);
                 command
             }

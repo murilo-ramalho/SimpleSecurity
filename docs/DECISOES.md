@@ -38,9 +38,9 @@ Medir progresso por arquivos processados sobre arquivos enumerados quando houver
 
 ## Assinaturas
 
-`security --tool freshclam` consulta a versão e os horários locais dos arquivos de assinatura, sem rede ou escrita. O caminho padrão é `/var/lib/clamav`, configurável por `[clamav].signature_directory`; após 48 horas sem atualização local, exibir aviso. Essa verificação não valida assinatura digital nem compara com o servidor. As opções planejadas `--update` e `--update-only` devem manter a atualização como ação explícita e usar as configurações nativas do FreshClam.
+`security --tool freshclam` consulta a versão e os horários locais dos arquivos de assinatura, sem rede ou escrita. O caminho padrão é `/var/lib/clamav`, configurável por `[clamav].signature_directory`; após 48 horas sem atualização local, exibir aviso. Essa verificação não valida assinatura digital nem compara com o servidor. `--update-only` está implementado como ação explícita e usa `/usr/bin/freshclam` sem `--daemon`, respeitando as configurações nativas do FreshClam. Somente o subprocesso pede privilégio e o modo não interativo usa `sudo -n`. A atualização pode usar a rede e alterar arquivos no diretório de assinaturas; o programa não edita arquivos de configuração.
 
-O limite fixo de aviso após 48 horas e a inspeção local estão implementados. Ainda oferecer atualização se a base estiver antiga, ausente ou inutilizável somente após adicionar ação explícita. Uma base válida pode ser usada após recusa, registrando a limitação. Sem base utilizável, ignorar a varredura e registrar auditoria incompleta. Verificar atualização em andamento para evitar concorrência. Idade local não comprova atualidade em relação ao servidor.
+O limite fixo de aviso após 48 horas, a inspeção local e a atualização avulsa estão implementados. Continua pendente oferecer atualização após detectar base antiga/ausente e, depois de confirmação, seguir para a varredura. Sem base utilizável, ignorar a varredura e registrar auditoria incompleta. Antes de combinar atualização e varredura, verificar atualização em andamento para evitar concorrência. Idade local não comprova atualidade em relação ao servidor.
 
 ## Relatórios e acompanhamento
 

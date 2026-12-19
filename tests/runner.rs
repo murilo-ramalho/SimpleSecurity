@@ -136,6 +136,26 @@ fn elevated_task_uses_only_the_configured_privilege_wrapper() {
 }
 
 #[test]
+fn noninteractive_elevated_task_uses_sudo_noninteractive_flag() {
+    let temp = TestDir::new();
+    let fake_sudo = temp.path().join("sudo-test-double");
+    fs::write(
+        &fake_sudo,
+        "#!/bin/sh\n[ \"$1\" = \"-n\" ] || exit 90\nshift\n[ \"$1\" = \"--\" ] || exit 91\nshift\nexec \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake_sudo, fs::Permissions::from_mode(0o700)).unwrap();
+    let runner = Runner::new(fake_sudo);
+    let task = shell("elevated-noninteractive", "printf noninteractive")
+        .privileged(Privilege::RequiredNonInteractive);
+
+    let result = runner.run_one(&task, &CancellationToken::new());
+
+    assert_eq!(result.status, TaskStatus::Completed);
+    assert_eq!(result.stdout, b"noninteractive");
+}
+
+#[test]
 fn already_cancelled_task_does_not_spawn() {
     let token = CancellationToken::new();
     token.cancel();
