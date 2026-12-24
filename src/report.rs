@@ -107,8 +107,6 @@ pub struct ParallelExecution<'a> {
 
 pub struct DaemonLifecycle {
     pub inspect: CommandSpec,
-    pub start: CommandSpec,
-    pub stop: CommandSpec,
     pub is_active: fn(&TaskResult) -> Option<bool>,
 }
 
@@ -438,31 +436,17 @@ impl ReportWriter {
                 let mut subprocess_results = Vec::new();
                 let mut privilege_ready = parallel.preflight.is_none();
                 let mut can_run_workers = true;
-                let mut started_daemon = false;
-
                 if let Some(lifecycle) = &parallel.lifecycle {
-                    let state = runner.run_one(&lifecycle.inspect, cancellation);
+                    let mut state = runner.run_one(&lifecycle.inspect, cancellation);
                     let active = (lifecycle.is_active)(&state);
+                    if active == Some(false) {
+                        state.status = TaskStatus::Error;
+                        state.error = Some("ClamAV service is inactive; automatic management of the shared service is disabled because exclusive ownership cannot be guaranteed".into());
+                    }
                     subprocess_results.push(state);
                     match active {
                         Some(true) => {}
-                        Some(false) => {
-                            if let Some(preflight) = &parallel.preflight {
-                                let result = runner.run_one(preflight, cancellation);
-                                privilege_ready = result.status == TaskStatus::Completed
-                                    && result.exit_code == Some(0);
-                                subprocess_results.push(result);
-                            }
-                            if privilege_ready {
-                                let result = runner.run_one(&lifecycle.start, cancellation);
-                                started_daemon = result.status == TaskStatus::Completed
-                                    && result.exit_code == Some(0);
-                                can_run_workers = started_daemon;
-                                subprocess_results.push(result);
-                            } else {
-                                can_run_workers = false;
-                            }
-                        }
+                        Some(false) => can_run_workers = false,
                         // If service state cannot be read, leave systemd untouched and let
                         // clamdscan try an already-running non-systemd daemon.
                         None => can_run_workers = true,
@@ -484,19 +468,6 @@ impl ReportWriter {
                         parallel.max_parallel,
                         cancellation,
                     ));
-                }
-                if started_daemon {
-                    let cleanup_cancellation = CancellationToken::new();
-                    subprocess_results.push(
-                        runner.run_one(
-                            &parallel
-                                .lifecycle
-                                .as_ref()
-                                .expect("lifecycle started daemon")
-                                .stop,
-                            &cleanup_cancellation,
-                        ),
-                    );
                 }
                 let result = (parallel.aggregate)(&subprocess_results);
                 self.record_parallel_result(&result, &subprocess_results, classify(&result))?;

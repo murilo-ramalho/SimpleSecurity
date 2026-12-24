@@ -286,18 +286,8 @@ fn failed_parallel_privilege_preflight_does_not_start_scan_workers() {
 #[test]
 fn clamav_reuses_an_active_daemon_without_stopping_it() {
     let temp = TestDir::new();
-    let start_marker = temp.path().join("unexpected-start");
-    let stop_marker = temp.path().join("unexpected-stop");
     let lifecycle = DaemonLifecycle {
         inspect: shell_task("clamav-daemon-state", "printf 'active\\n'"),
-        start: shell_task(
-            "clamav-daemon-start",
-            &format!("touch {}", start_marker.display()),
-        ),
-        stop: shell_task(
-            "clamav-daemon-stop",
-            &format!("touch {}", stop_marker.display()),
-        ),
         is_active: test_daemon_active,
     };
     let workers = [shell_task("clamav-worker-001", "printf scanned")];
@@ -320,8 +310,6 @@ fn clamav_reuses_an_active_daemon_without_stopping_it() {
         )
         .unwrap();
 
-    assert!(!start_marker.exists());
-    assert!(!stop_marker.exists());
     assert_eq!(report.report().checks[0].status, CheckStatus::Completed);
     assert_eq!(
         report.report().checks[0]
@@ -334,23 +322,17 @@ fn clamav_reuses_an_active_daemon_without_stopping_it() {
 }
 
 #[test]
-fn clamav_stops_only_a_daemon_started_for_this_scan_even_after_worker_failure() {
+fn clamav_does_not_start_or_stop_a_shared_inactive_service() {
     let temp = TestDir::new();
-    let start_marker = temp.path().join("started");
-    let stop_marker = temp.path().join("stopped");
+    let worker_marker = temp.path().join("worker-started");
     let lifecycle = DaemonLifecycle {
         inspect: shell_task("clamav-daemon-state", "printf 'inactive\\n'"),
-        start: shell_task(
-            "clamav-daemon-start",
-            &format!("touch {}", start_marker.display()),
-        ),
-        stop: shell_task(
-            "clamav-daemon-stop",
-            &format!("touch {}", stop_marker.display()),
-        ),
         is_active: test_daemon_active,
     };
-    let workers = [shell_task("clamav-worker-001", "exit 7")];
+    let workers = [shell_task(
+        "clamav-worker-001",
+        &format!("touch {}", worker_marker.display()),
+    )];
     let mut report = store(&temp).create("default", vec![], ["clamav"]).unwrap();
 
     report
@@ -370,69 +352,22 @@ fn clamav_stops_only_a_daemon_started_for_this_scan_even_after_worker_failure() 
         )
         .unwrap();
 
-    assert!(start_marker.exists());
-    assert!(stop_marker.exists());
+    assert!(!worker_marker.exists());
     assert_eq!(report.report().checks[0].status, CheckStatus::Error);
+    assert!(
+        report.report().checks[0].processes[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("exclusive ownership cannot be guaranteed")
+    );
     assert_eq!(
         report.report().checks[0]
             .processes
             .iter()
             .map(|process| process.name.as_str())
             .collect::<Vec<_>>(),
-        [
-            "clamav-daemon-state",
-            "clamav-daemon-start",
-            "clamav-worker-001",
-            "clamav-daemon-stop"
-        ]
-    );
-}
-
-#[test]
-fn clamav_stops_a_temporary_daemon_after_scan_interruption() {
-    let temp = TestDir::new();
-    let stop_marker = temp.path().join("stopped-after-interruption");
-    let lifecycle = DaemonLifecycle {
-        inspect: shell_task("clamav-daemon-state", "printf 'inactive\\n'"),
-        start: shell_task("clamav-daemon-start", "exit 0"),
-        stop: shell_task(
-            "clamav-daemon-stop",
-            &format!("touch {}", stop_marker.display()),
-        ),
-        is_active: test_daemon_active,
-    };
-    let workers = [shell_task("clamav-worker-001", "sleep 30")];
-    let cancellation = CancellationToken::new();
-    let cancel_from_thread = cancellation.clone();
-    let cancel_thread = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
-        cancel_from_thread.cancel();
-    });
-    let mut report = store(&temp).create("default", vec![], ["clamav"]).unwrap();
-
-    report
-        .execute_sequence_with_parallel(
-            &Runner::default(),
-            &[CommandSpec::new("clamav", "/not-run")],
-            &cancellation,
-            Some(ParallelExecution {
-                check_name: "clamav",
-                commands: &workers,
-                max_parallel: 1,
-                preflight: None,
-                lifecycle: Some(lifecycle),
-                aggregate: aggregate_all_as_clamav,
-            }),
-            |_| vec![],
-        )
-        .unwrap();
-    cancel_thread.join().unwrap();
-
-    assert!(stop_marker.exists());
-    assert_eq!(report.report().status, AuditStatus::Interrupted);
-    assert_eq!(
-        report.report().checks[0].processes.last().unwrap().name,
-        "clamav-daemon-stop"
+        ["clamav-daemon-state"]
     );
 }
 
@@ -442,8 +377,6 @@ fn clamav_tries_an_existing_daemon_when_service_state_is_unavailable() {
     let worker_marker = temp.path().join("scan-attempted");
     let lifecycle = DaemonLifecycle {
         inspect: shell_task("clamav-daemon-state", "exit 1"),
-        start: shell_task("clamav-daemon-start", "exit 0"),
-        stop: shell_task("clamav-daemon-stop", "exit 0"),
         is_active: test_daemon_active,
     };
     let workers = [shell_task(
@@ -479,48 +412,6 @@ fn clamav_tries_an_existing_daemon_when_service_state_is_unavailable() {
     assert_eq!(
         report.report().checks[0].processes[1].name,
         "clamav-worker-001"
-    );
-}
-
-#[test]
-fn clamav_start_failure_is_recorded_and_blocks_scanner_workers() {
-    let temp = TestDir::new();
-    let worker_marker = temp.path().join("unexpected-scan");
-    let lifecycle = DaemonLifecycle {
-        inspect: shell_task("clamav-daemon-state", "printf 'inactive\\n'"),
-        start: shell_task("clamav-daemon-start", "printf 'start failed' >&2; exit 1"),
-        stop: shell_task("clamav-daemon-stop", "exit 0"),
-        is_active: test_daemon_active,
-    };
-    let workers = [shell_task(
-        "clamav-worker-001",
-        &format!("touch {}", worker_marker.display()),
-    )];
-    let mut report = store(&temp).create("default", vec![], ["clamav"]).unwrap();
-
-    report
-        .execute_sequence_with_parallel(
-            &Runner::default(),
-            &[CommandSpec::new("clamav", "/not-run")],
-            &CancellationToken::new(),
-            Some(ParallelExecution {
-                check_name: "clamav",
-                commands: &workers,
-                max_parallel: 1,
-                preflight: None,
-                lifecycle: Some(lifecycle),
-                aggregate: aggregate_all_as_clamav,
-            }),
-            |_| vec![],
-        )
-        .unwrap();
-
-    assert!(!worker_marker.exists());
-    assert_eq!(report.report().checks[0].status, CheckStatus::Error);
-    assert_eq!(report.report().checks[0].processes.len(), 2);
-    assert_eq!(
-        report.report().checks[0].processes[1].name,
-        "clamav-daemon-start"
     );
 }
 

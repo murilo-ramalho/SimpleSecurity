@@ -385,25 +385,10 @@ pub fn privilege_preflight_command() -> CommandSpec {
 
 pub fn daemon_lifecycle(systemctl: PathBuf) -> simplesecurity::report::DaemonLifecycle {
     let service = "clamav-daemon.service";
-    let mut start = CommandSpec::new("clamav-daemon-start", "/usr/bin/sudo")
-        .args(["-n"])
-        .args([systemctl.as_os_str()])
-        .args(["start", service])
-        .timeout(Duration::from_secs(120));
-    let mut stop = CommandSpec::new("clamav-daemon-stop", "/usr/bin/sudo")
-        .args(["-n"])
-        .args([systemctl.as_os_str()])
-        .args(["stop", service])
-        .timeout(Duration::from_secs(30));
-    // sudo is invoked explicitly so the runner can keep its normal process telemetry.
-    start.privilege = Privilege::None;
-    stop.privilege = Privilege::None;
     simplesecurity::report::DaemonLifecycle {
         inspect: CommandSpec::new("clamav-daemon-state", systemctl)
             .args(["show", "--property=ActiveState", "--value", service])
             .timeout(Duration::from_secs(10)),
-        start,
-        stop,
         is_active: daemon_is_active,
     }
 }
@@ -559,7 +544,7 @@ pub fn classify_scan_result(
     findings.push(Finding::new(
         FindingSeverity::Warning,
         format!(
-            "ClamAV used up to {worker_count} concurrent scanner processes from {requested_threads} requested threads; the daemon's MaxThreads may lower effective scan parallelism and is not changed."
+            "ClamAV configured up to {worker_count} concurrent scanner processes from {requested_threads} requested threads; the daemon's MaxThreads may lower effective scan parallelism and is not changed."
         ),
     ));
     findings
@@ -622,7 +607,7 @@ mod tests {
     }
 
     #[test]
-    fn daemon_lifecycle_uses_arch_service_without_enabling_or_editing_configuration() {
+    fn daemon_lifecycle_only_inspects_the_arch_service() {
         let lifecycle = daemon_lifecycle(PathBuf::from("/usr/bin/systemctl"));
         assert_eq!(
             lifecycle.inspect.program,
@@ -638,17 +623,6 @@ mod tests {
             ]
         );
         assert_eq!(lifecycle.inspect.privilege, Privilege::None);
-        assert_eq!(lifecycle.start.program, PathBuf::from("/usr/bin/sudo"));
-        assert_eq!(
-            lifecycle.start.args,
-            ["-n", "/usr/bin/systemctl", "start", "clamav-daemon.service"]
-        );
-        assert_eq!(lifecycle.start.privilege, Privilege::None);
-        assert_eq!(
-            lifecycle.stop.args,
-            ["-n", "/usr/bin/systemctl", "stop", "clamav-daemon.service"]
-        );
-        assert_eq!(lifecycle.stop.privilege, Privilege::None);
     }
 
     #[test]
