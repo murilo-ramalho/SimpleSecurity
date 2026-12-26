@@ -246,6 +246,27 @@ fn parallel_subprocess_outputs_and_telemetry_are_saved_in_one_tool_check() {
 }
 
 #[test]
+fn private_daemon_artifacts_are_available_when_rendering_report() {
+    let temp = TestDir::new();
+    let store = store(&temp);
+    let mut report = store.create("default", vec![], ["clamav"]).unwrap();
+    let aggregate = task_result("clamav", TaskStatus::Completed, b"scanner output", b"");
+    let daemon = task_result(
+        "clamav-private-daemon",
+        TaskStatus::Completed,
+        b"daemon log",
+        b"daemon stderr",
+    );
+    report
+        .record_parallel_result(&aggregate, &[daemon], Vec::new())
+        .unwrap();
+    report.complete().unwrap();
+    let rendered = store.render_latest().unwrap().unwrap();
+    assert!(rendered.contains("daemon log"));
+    assert!(rendered.contains("daemon stderr"));
+}
+
+#[test]
 fn failed_parallel_privilege_preflight_does_not_start_scan_workers() {
     let temp = TestDir::new();
     let sentinel = temp.path().join("scanner-started");
@@ -284,11 +305,47 @@ fn failed_parallel_privilege_preflight_does_not_start_scan_workers() {
 }
 
 #[test]
+fn parallel_check_reports_elapsed_time_without_counting_overlapping_processes_twice() {
+    let temp = TestDir::new();
+    let mut report = store(&temp).create("default", vec![], ["clamav"]).unwrap();
+    let commands = [CommandSpec::new("clamav", "/not-run")];
+    let workers = [shell_task("clamav-worker-001", "printf scanned")];
+    fn aggregate_with_overlapping_durations(results: &[TaskResult]) -> TaskResult {
+        let mut aggregate = aggregate_first_as_clamav(results);
+        aggregate.duration = Duration::from_secs(3600);
+        aggregate
+    }
+    report
+        .execute_sequence_with_parallel(
+            &Runner::default(),
+            &commands,
+            &CancellationToken::new(),
+            Some(ParallelExecution {
+                check_name: "clamav",
+                commands: &workers,
+                max_parallel: 1,
+                preflight: None,
+                lifecycle: None,
+                aggregate: aggregate_with_overlapping_durations,
+            }),
+            |_| vec![],
+        )
+        .unwrap();
+    assert!(report.report().checks[0].duration_ms.unwrap() < 5_000);
+}
+
+#[test]
 fn clamav_reuses_an_active_daemon_without_stopping_it() {
     let temp = TestDir::new();
     let lifecycle = DaemonLifecycle {
         inspect: shell_task("clamav-daemon-state", "printf 'active\\n'"),
         is_active: test_daemon_active,
+        private: Some(simplesecurity::private_clamd::PrivateClamdSpec {
+            program: "/must-not-start".into(),
+            native_config: "/must-not-read".into(),
+            temp_base: temp.path().to_path_buf(),
+            timeout: Duration::from_secs(1),
+        }),
     };
     let workers = [shell_task("clamav-worker-001", "printf scanned")];
     let mut report = store(&temp).create("default", vec![], ["clamav"]).unwrap();
@@ -328,6 +385,7 @@ fn clamav_does_not_start_or_stop_a_shared_inactive_service() {
     let lifecycle = DaemonLifecycle {
         inspect: shell_task("clamav-daemon-state", "printf 'inactive\\n'"),
         is_active: test_daemon_active,
+        private: None,
     };
     let workers = [shell_task(
         "clamav-worker-001",
@@ -359,7 +417,7 @@ fn clamav_does_not_start_or_stop_a_shared_inactive_service() {
             .error
             .as_deref()
             .unwrap()
-            .contains("exclusive ownership cannot be guaranteed")
+            .contains("no private daemon is available")
     );
     assert_eq!(
         report.report().checks[0]
@@ -378,6 +436,7 @@ fn clamav_tries_an_existing_daemon_when_service_state_is_unavailable() {
     let lifecycle = DaemonLifecycle {
         inspect: shell_task("clamav-daemon-state", "exit 1"),
         is_active: test_daemon_active,
+        private: None,
     };
     let workers = [shell_task(
         "clamav-worker-001",

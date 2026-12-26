@@ -6,9 +6,10 @@ use std::{
     path::{Component, Path, PathBuf},
     process,
     sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use crate::private_clamd::{ExistingSocket, PrivateClamd, PrivateClamdSpec, existing_socket};
 use crate::runner::{CancellationToken, CommandSpec, ProcessEvent, Runner, TaskResult, TaskStatus};
 
 static NEXT_REPORT_ID: AtomicU64 = AtomicU64::new(0);
@@ -108,6 +109,7 @@ pub struct ParallelExecution<'a> {
 pub struct DaemonLifecycle {
     pub inspect: CommandSpec,
     pub is_active: fn(&TaskResult) -> Option<bool>,
+    pub private: Option<PrivateClamdSpec>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -433,20 +435,49 @@ impl ReportWriter {
                 .filter(|parallel| parallel.check_name == command.name)
             {
                 self.start_check(&command.name, None)?;
+                let check_started = Instant::now();
                 let mut subprocess_results = Vec::new();
                 let mut privilege_ready = parallel.preflight.is_none();
                 let mut can_run_workers = true;
+                let mut private_daemon = None;
                 if let Some(lifecycle) = &parallel.lifecycle {
                     let mut state = runner.run_one(&lifecycle.inspect, cancellation);
                     let active = (lifecycle.is_active)(&state);
-                    if active == Some(false) {
+                    if active == Some(false) && lifecycle.private.is_none() {
                         state.status = TaskStatus::Error;
-                        state.error = Some("ClamAV service is inactive; automatic management of the shared service is disabled because exclusive ownership cannot be guaranteed".into());
+                        state.error = Some(
+                            "ClamAV service is inactive and no private daemon is available".into(),
+                        );
                     }
                     subprocess_results.push(state);
                     match active {
                         Some(true) => {}
-                        Some(false) => can_run_workers = false,
+                        Some(false) => {
+                            if let Some(spec) = &lifecycle.private {
+                                match existing_socket(&spec.native_config) {
+                                    Ok(ExistingSocket::Present) => {}
+                                    Ok(ExistingSocket::Absent) => {
+                                        match PrivateClamd::start(spec, cancellation) {
+                                            Ok(daemon) => private_daemon = Some(daemon),
+                                            Err(result) => {
+                                                subprocess_results.push(*result);
+                                                can_run_workers = false;
+                                            }
+                                        }
+                                    }
+                                    Err(reason) => {
+                                        let state = subprocess_results
+                                            .last_mut()
+                                            .expect("state was recorded");
+                                        state.status = TaskStatus::Error;
+                                        state.error = Some(reason);
+                                        can_run_workers = false;
+                                    }
+                                }
+                            } else {
+                                can_run_workers = false;
+                            }
+                        }
                         // If service state cannot be read, leave systemd untouched and let
                         // clamdscan try an already-running non-systemd daemon.
                         None => can_run_workers = true,
@@ -463,13 +494,24 @@ impl ReportWriter {
                     can_run_workers = privilege_ready;
                 }
                 if can_run_workers {
+                    let mut workers = parallel.commands.to_vec();
+                    if let Some(daemon) = &private_daemon {
+                        for worker in &mut workers {
+                            worker.args.push("--config-file".into());
+                            worker.args.push(daemon.config_path().into_os_string());
+                        }
+                    }
                     subprocess_results.extend(runner.run_bounded_parallel(
-                        parallel.commands,
+                        &workers,
                         parallel.max_parallel,
                         cancellation,
                     ));
                 }
-                let result = (parallel.aggregate)(&subprocess_results);
+                if let Some(daemon) = private_daemon {
+                    subprocess_results.push(daemon.stop());
+                }
+                let mut result = (parallel.aggregate)(&subprocess_results);
+                result.duration = check_started.elapsed();
                 self.record_parallel_result(&result, &subprocess_results, classify(&result))?;
                 results.push(result);
                 continue;
@@ -742,6 +784,22 @@ fn render_report(report: &AuditReport, directory: &Path) -> Result<String, Strin
             "stderr",
             check.stderr_file.as_deref(),
         )?;
+        for process in &check.processes {
+            if process.name == "clamav-private-daemon" {
+                append_artifact(
+                    &mut output,
+                    directory,
+                    "private daemon stdout",
+                    Some(&process.stdout_file),
+                )?;
+                append_artifact(
+                    &mut output,
+                    directory,
+                    "private daemon stderr",
+                    Some(&process.stderr_file),
+                )?;
+            }
+        }
     }
     Ok(output)
 }

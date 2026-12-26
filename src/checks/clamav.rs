@@ -390,6 +390,13 @@ pub fn daemon_lifecycle(systemctl: PathBuf) -> simplesecurity::report::DaemonLif
             .args(["show", "--property=ActiveState", "--value", service])
             .timeout(Duration::from_secs(10)),
         is_active: daemon_is_active,
+        private: crate::dependencies::find_executable("clamd", std::ffi::OsStr::new("/usr/bin"))
+            .map(|program| simplesecurity::private_clamd::PrivateClamdSpec {
+                program,
+                native_config: PathBuf::from("/etc/clamav/clamd.conf"),
+                temp_base: std::env::temp_dir(),
+                timeout: Duration::from_secs(120),
+            }),
     }
 }
 
@@ -432,13 +439,22 @@ pub fn aggregate_scan_results(results: &[TaskResult]) -> TaskResult {
             result.exit_code
         );
         stdout.extend_from_slice(header.as_bytes());
-        stdout.extend_from_slice(&result.stdout);
-        if !result.stdout.ends_with(b"\n") {
+        let daemon_output = result.name == "clamav-private-daemon";
+        if daemon_output {
+            stdout.extend_from_slice(b"Daemon output is stored in its subprocess artifact.\n");
+        } else {
+            stdout.extend_from_slice(&result.stdout);
+        }
+        if !daemon_output && !result.stdout.ends_with(b"\n") {
             stdout.push(b'\n');
         }
         stderr.extend_from_slice(header.as_bytes());
-        stderr.extend_from_slice(&result.stderr);
-        if !result.stderr.ends_with(b"\n") {
+        if daemon_output {
+            stderr.extend_from_slice(b"Daemon errors are stored in its subprocess artifact.\n");
+        } else {
+            stderr.extend_from_slice(&result.stderr);
+        }
+        if !daemon_output && !result.stderr.ends_with(b"\n") {
             stderr.push(b'\n');
         }
         if let Some(error) = &result.error {
@@ -511,6 +527,9 @@ pub fn aggregate_scan_results(results: &[TaskResult]) -> TaskResult {
 }
 
 fn worker_has_detection(result: &TaskResult) -> bool {
+    if !result.name.starts_with("clamav-worker-") {
+        return false;
+    }
     [&result.stdout, &result.stderr].iter().any(|output| {
         String::from_utf8_lossy(output).lines().any(|line| {
             line.rsplit_once(": ")
@@ -553,6 +572,7 @@ pub fn classify_scan_result(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use simplesecurity::clamav_config::private_daemon_config;
     use std::{
         fs,
         os::unix::fs::PermissionsExt,
@@ -623,6 +643,68 @@ mod tests {
             ]
         );
         assert_eq!(lifecycle.inspect.privilege, Privilege::None);
+    }
+
+    #[test]
+    fn private_config_preserves_scan_settings_and_isolates_listener() {
+        let config = private_daemon_config(
+            "# existing\nDatabaseDirectory /var/lib/clamav\nMaxScanSize 200M\nLocalSocket /run/clamav/clamd.ctl\nTCPSocket 3310\nUser clamav\nLogFile /var/log/clamav.log\nTemporaryDirectory /tmp\nLogTime yes\n",
+            Path::new("/tmp/private/clamd.sock"),
+        )
+        .unwrap();
+        assert!(
+            config
+                .contents
+                .contains("DatabaseDirectory /var/lib/clamav\n")
+        );
+        assert!(config.contents.contains("MaxScanSize 200M\n"));
+        assert!(
+            config
+                .contents
+                .contains("LocalSocket /tmp/private/clamd.sock\n")
+        );
+        assert!(config.contents.contains("LocalSocketMode 600\n"));
+        assert!(
+            config
+                .contents
+                .contains("TemporaryDirectory /tmp/private\n")
+        );
+        assert!(config.contents.contains("LogTime yes\n"));
+        assert!(!config.contents.contains("TCPSocket"));
+        assert!(!config.contents.contains("User clamav"));
+        assert!(!config.contents.contains("LogFile /var/log/clamav.log"));
+        assert_eq!(
+            config.overridden,
+            [
+                "LocalSocket",
+                "TCPSocket",
+                "User",
+                "LogFile",
+                "TemporaryDirectory"
+            ]
+        );
+    }
+
+    #[test]
+    fn private_config_rejects_external_hooks_and_unsafe_socket_paths() {
+        assert!(
+            private_daemon_config("VirusEvent /bin/anything\n", Path::new("/tmp/x.sock")).is_err()
+        );
+        assert!(private_daemon_config("Example\n", Path::new("/tmp/x.sock")).is_err());
+        assert!(private_daemon_config("", Path::new("/tmp/a b.sock")).is_err());
+        assert!(private_daemon_config("", Path::new("relative.sock")).is_err());
+        assert!(
+            private_daemon_config(
+                "MaxScanSize 200M\rVirusEvent /bin/false\n",
+                Path::new("/tmp/x.sock")
+            )
+            .is_err()
+        );
+        assert!(private_daemon_config("DatabaseDirectory\n", Path::new("/tmp/x.sock")).is_err());
+        assert!(
+            private_daemon_config("MaxScanSize 200M\0VirusEvent\n", Path::new("/tmp/x.sock"))
+                .is_err()
+        );
     }
 
     #[test]
@@ -891,6 +973,37 @@ mod tests {
         );
         assert!(
             !clean
+                .iter()
+                .any(|finding| finding.severity == FindingSeverity::Threat)
+        );
+    }
+
+    #[test]
+    fn daemon_log_does_not_create_or_duplicate_scanner_detections() {
+        let mut daemon = result(b"/tmp/test: Fixture FOUND\n", b"", TaskStatus::Completed, 0);
+        daemon.name = "clamav-private-daemon".into();
+        let mut worker = result(b"/tmp/test: Fixture FOUND\n", b"", TaskStatus::Failed, 1);
+        worker.name = "clamav-worker-001".into();
+        let aggregate = aggregate_scan_results(&[worker.clone(), daemon.clone()]);
+        assert_eq!(
+            classify_scan_result(&aggregate, 1, 1)
+                .iter()
+                .filter(|finding| finding.severity == FindingSeverity::Threat)
+                .count(),
+            1
+        );
+        assert!(
+            !String::from_utf8_lossy(&aggregate.stdout)
+                .contains("/tmp/test: Fixture FOUND\n/tmp/test: Fixture FOUND")
+        );
+
+        worker.stdout = b"/tmp/test: OK\n".to_vec();
+        worker.status = TaskStatus::Completed;
+        worker.exit_code = Some(0);
+        let aggregate = aggregate_scan_results(&[worker, daemon]);
+        assert_eq!(aggregate.status, TaskStatus::Completed);
+        assert!(
+            !classify_scan_result(&aggregate, 1, 1)
                 .iter()
                 .any(|finding| finding.severity == FindingSeverity::Threat)
         );
