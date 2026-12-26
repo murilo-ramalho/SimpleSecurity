@@ -223,6 +223,97 @@ fn inactive_service_uses_owned_private_daemon_for_workers() {
 }
 
 #[test]
+fn unavailable_systemd_uses_private_daemon_when_socket_is_absent() {
+    use simplesecurity::{
+        report::{DaemonLifecycle, ParallelExecution, ReportStore},
+        runner::{CommandSpec, Runner, TaskResult},
+    };
+    let base = std::env::temp_dir().join(format!(
+        "ss-flow-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&base).unwrap();
+    let db = base.join("db");
+    fs::create_dir(&db).unwrap();
+    fs::write(
+        db.join("fixture.ndb"),
+        "SimpleSecurity.Test:0:*:73696d706c6573656375726974792d746573742d66697874757265\n",
+    )
+    .unwrap();
+    let native = base.join("clamd.conf");
+    fs::write(&native, format!("DatabaseDirectory {}\n", db.display())).unwrap();
+    let fixture = base.join("fixture.txt");
+    fs::write(&fixture, b"simplesecurity-test-fixture").unwrap();
+    let workers = [CommandSpec::new("clamav-worker-001", "/usr/bin/clamdscan")
+        .args(["--fdpass"])
+        .args([fixture.as_os_str()])];
+    let lifecycle = DaemonLifecycle {
+        inspect: CommandSpec::new("clamav-daemon-state", "/bin/sh").args(["-c", "exit 1"]),
+        is_active: |result| (result.status == TaskStatus::Completed).then_some(false),
+        private: Some(PrivateClamdSpec {
+            program: "/usr/bin/clamd".into(),
+            native_config: native,
+            temp_base: base.clone(),
+            timeout: Duration::from_secs(30),
+        }),
+    };
+    fn aggregate(results: &[TaskResult]) -> TaskResult {
+        let worker = results
+            .iter()
+            .find(|r| r.name == "clamav-worker-001")
+            .unwrap();
+        TaskResult {
+            name: "clamav".into(),
+            ..worker.clone()
+        }
+    }
+    let store = ReportStore::new(base.join("reports"));
+    let mut report = store.create("default", vec![], ["clamav"]).unwrap();
+    report
+        .execute_sequence_with_parallel(
+            &Runner::default(),
+            &[CommandSpec::new("clamav", "/not-run")],
+            &CancellationToken::new(),
+            Some(ParallelExecution {
+                check_name: "clamav",
+                commands: &workers,
+                max_parallel: 1,
+                preflight: None,
+                lifecycle: Some(lifecycle),
+                aggregate,
+            }),
+            |_| vec![],
+        )
+        .unwrap();
+    let processes = &report.report().checks[0].processes;
+    assert_eq!(
+        processes
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "clamav-daemon-state",
+            "clamav-worker-001",
+            "clamav-private-daemon"
+        ]
+    );
+    assert_eq!(processes[1].exit_code, Some(1));
+    assert_eq!(processes[2].status, "Completed");
+    assert!(!fs::read_dir(&base).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("ss-clamd-")
+    }));
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
 fn failed_privilege_preflight_still_stops_owned_private_daemon() {
     use simplesecurity::{
         report::{DaemonLifecycle, ParallelExecution, ReportStore},

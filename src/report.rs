@@ -452,7 +452,7 @@ impl ReportWriter {
                     subprocess_results.push(state);
                     match active {
                         Some(true) => {}
-                        Some(false) => {
+                        Some(false) | None if lifecycle.private.is_some() => {
                             if let Some(spec) = &lifecycle.private {
                                 match existing_socket(&spec.native_config) {
                                     Ok(ExistingSocket::Present) => {}
@@ -478,8 +478,8 @@ impl ReportWriter {
                                 can_run_workers = false;
                             }
                         }
-                        // If service state cannot be read, leave systemd untouched and let
-                        // clamdscan try an already-running non-systemd daemon.
+                        Some(false) => can_run_workers = false,
+                        // Without a private daemon executable, still try an existing daemon.
                         None => can_run_workers = true,
                     }
                 }
