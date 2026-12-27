@@ -144,7 +144,7 @@ Referências do ambiente estão na [documentação de execução Docker](https:/
 
 Cada fase pode gerar vários commits focados, com documentação acompanhando o código. Antes de cada commit, revisar `git status` e o diff, incluir apenas arquivos da entrega e preservar alterações preexistentes do usuário. Commits são feitos no repositório local pelo agente, fora do container de testes, que não recebe `.git`.
 
-O executor mantém stdout e stderr completos em memória até cada subprocesso terminar; o relatório então grava os bytes sem conversão em artefatos privados e atualiza atomicamente o manifesto. Antes de integrar ferramentas com saída potencialmente extensa, encaminhar os pipes diretamente para os arquivos para evitar crescimento de memória proporcional à saída.
+O relatório recebe stdout e stderr progressivamente em artefatos privados, inclusive dos subprocessos paralelos e do daemon privado. A classificação ainda mantém saídas completas em memória, e a consulta de relatórios também pode carregá-las integralmente. Antes de integrar ferramentas com saída potencialmente extensa, limitar esse consumo preservando a classificação correta e os artefatos completos.
 
 ## Referências oficiais
 

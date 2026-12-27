@@ -206,12 +206,12 @@ fn inactive_service_uses_owned_private_daemon_for_workers() {
             .collect::<Vec<_>>(),
         [
             "clamav-daemon-state",
-            "clamav-worker-001",
-            "clamav-private-daemon"
+            "clamav-private-daemon",
+            "clamav-worker-001"
         ]
     );
-    assert_eq!(processes[1].exit_code, Some(1));
-    assert_eq!(processes[2].status, "Completed");
+    assert_eq!(processes[2].exit_code, Some(1));
+    assert_eq!(processes[1].status, "Completed");
     assert!(!fs::read_dir(&base).unwrap().any(|entry| {
         entry
             .unwrap()
@@ -297,12 +297,12 @@ fn unavailable_systemd_uses_private_daemon_when_socket_is_absent() {
             .collect::<Vec<_>>(),
         [
             "clamav-daemon-state",
-            "clamav-worker-001",
-            "clamav-private-daemon"
+            "clamav-private-daemon",
+            "clamav-worker-001"
         ]
     );
-    assert_eq!(processes[1].exit_code, Some(1));
-    assert_eq!(processes[2].status, "Completed");
+    assert_eq!(processes[2].exit_code, Some(1));
+    assert_eq!(processes[1].status, "Completed");
     assert!(!fs::read_dir(&base).unwrap().any(|entry| {
         entry
             .unwrap()
@@ -389,11 +389,11 @@ fn failed_privilege_preflight_still_stops_owned_private_daemon() {
             .collect::<Vec<_>>(),
         [
             "clamav-daemon-state",
-            "clamav-privilege-check",
-            "clamav-private-daemon"
+            "clamav-private-daemon",
+            "clamav-privilege-check"
         ]
     );
-    assert_eq!(processes[2].status, "Completed");
+    assert_eq!(processes[1].status, "Completed");
     assert!(!fs::read_dir(&base).unwrap().any(|entry| {
         entry
             .unwrap()
@@ -484,9 +484,9 @@ fn cancellation_during_worker_still_stops_owned_private_daemon() {
     assert!(marker.exists());
     assert_eq!(report.report().status, AuditStatus::Interrupted);
     let processes = &report.report().checks[0].processes;
-    assert_eq!(processes[1].status, "Interrupted");
-    assert_eq!(processes[2].name, "clamav-private-daemon");
-    assert_eq!(processes[2].status, "Completed");
+    assert_eq!(processes[2].status, "Interrupted");
+    assert_eq!(processes[1].name, "clamav-private-daemon");
+    assert_eq!(processes[1].status, "Completed");
     assert!(!fs::read_dir(&base).unwrap().any(|entry| {
         entry
             .unwrap()

@@ -374,6 +374,41 @@ impl ReportWriter {
         self.directory.join("report.json")
     }
 
+    pub fn execute_recorded<F>(
+        &mut self,
+        runner: &Runner,
+        command: &CommandSpec,
+        cancellation: &CancellationToken,
+        classify: F,
+    ) -> Result<TaskResult, String>
+    where
+        F: FnOnce(&TaskResult) -> Vec<Finding>,
+    {
+        let (stdout_file, stderr_file) = self.prepare_stream_artifacts(&command.name)?;
+        let mut start_error = None;
+        let result = {
+            let mut observer = |event: &ProcessEvent| {
+                if let ProcessEvent::Started { task_name, pid, .. } = event {
+                    if let Err(error) = self.start_check(task_name, Some(*pid)) {
+                        start_error = Some(error);
+                        cancellation.cancel();
+                    }
+                }
+            };
+            runner.run_one_with_output(
+                command,
+                cancellation,
+                &mut observer,
+                Some((stdout_file, stderr_file)),
+            )
+        };
+        if let Some(error) = start_error {
+            return Err(format!("cannot persist check start: {error}"));
+        }
+        self.record_streamed_result(&result, classify(&result))?;
+        Ok(result)
+    }
+
     pub fn execute_sequence<F>(
         &mut self,
         runner: &Runner,
@@ -437,11 +472,25 @@ impl ReportWriter {
                 self.start_check(&command.name, None)?;
                 let check_started = Instant::now();
                 let mut subprocess_results = Vec::new();
+                let mut streamed_workers = std::collections::HashSet::new();
                 let mut privilege_ready = parallel.preflight.is_none();
                 let mut can_run_workers = true;
                 let mut private_daemon = None;
+                let mut private_index = None;
                 if let Some(lifecycle) = &parallel.lifecycle {
-                    let mut state = runner.run_one(&lifecycle.inspect, cancellation);
+                    let position = subprocess_results.len();
+                    let output = self.prepare_subprocess_artifacts(
+                        &command.name,
+                        position,
+                        &lifecycle.inspect.name,
+                    )?;
+                    streamed_workers.insert(position);
+                    let mut state = runner.run_one_with_output(
+                        &lifecycle.inspect,
+                        cancellation,
+                        &mut |_| {},
+                        Some(output),
+                    );
                     let active = (lifecycle.is_active)(&state);
                     if active == Some(false) && lifecycle.private.is_none() {
                         state.status = TaskStatus::Error;
@@ -457,8 +506,32 @@ impl ReportWriter {
                                 match existing_socket(&spec.native_config) {
                                     Ok(ExistingSocket::Present) => {}
                                     Ok(ExistingSocket::Absent) => {
-                                        match PrivateClamd::start(spec, cancellation) {
-                                            Ok(daemon) => private_daemon = Some(daemon),
+                                        let position = subprocess_results.len();
+                                        let output = self.prepare_subprocess_artifacts(
+                                            &command.name,
+                                            position,
+                                            "clamav-private-daemon",
+                                        )?;
+                                        streamed_workers.insert(position);
+                                        match PrivateClamd::start_with_output(
+                                            spec,
+                                            cancellation,
+                                            Some(output),
+                                        ) {
+                                            Ok(daemon) => {
+                                                private_index = Some(position);
+                                                private_daemon = Some(daemon);
+                                                subprocess_results.push(TaskResult {
+                                                    name: "clamav-private-daemon".into(),
+                                                    status: TaskStatus::Completed,
+                                                    pid: None,
+                                                    exit_code: None,
+                                                    duration: Duration::ZERO,
+                                                    stdout: Vec::new(),
+                                                    stderr: Vec::new(),
+                                                    error: None,
+                                                });
+                                            }
                                             Err(result) => {
                                                 subprocess_results.push(*result);
                                                 can_run_workers = false;
@@ -486,7 +559,19 @@ impl ReportWriter {
 
                 if can_run_workers && !privilege_ready {
                     if let Some(preflight) = &parallel.preflight {
-                        let result = runner.run_one(preflight, cancellation);
+                        let position = subprocess_results.len();
+                        let output = self.prepare_subprocess_artifacts(
+                            &command.name,
+                            position,
+                            &preflight.name,
+                        )?;
+                        streamed_workers.insert(position);
+                        let result = runner.run_one_with_output(
+                            preflight,
+                            cancellation,
+                            &mut |_| {},
+                            Some(output),
+                        );
                         privilege_ready =
                             result.status == TaskStatus::Completed && result.exit_code == Some(0);
                         subprocess_results.push(result);
@@ -501,37 +586,61 @@ impl ReportWriter {
                             worker.args.push(daemon.config_path().into_os_string());
                         }
                     }
-                    subprocess_results.extend(runner.run_bounded_parallel(
+                    let check_index = self
+                        .report
+                        .checks
+                        .iter()
+                        .position(|check| check.name == command.name)
+                        .ok_or("missing parallel check")?;
+                    let mut outputs = Vec::with_capacity(workers.len());
+                    for (worker_index, worker) in workers.iter().enumerate() {
+                        let process_index = subprocess_results.len() + worker_index;
+                        let stdout =
+                            format!("check-{check_index:03}-worker-{process_index:03}-stdout.bin");
+                        let stderr =
+                            format!("check-{check_index:03}-worker-{process_index:03}-stderr.bin");
+                        outputs.push((
+                            private_file(&self.directory.join(&stdout), true)?,
+                            private_file(&self.directory.join(&stderr), true)?,
+                        ));
+                        self.report.checks[check_index]
+                            .processes
+                            .push(SubprocessReport {
+                                name: worker.name.clone(),
+                                status: "Pending".into(),
+                                pid: None,
+                                duration_ms: 0,
+                                exit_code: None,
+                                stdout_file: stdout,
+                                stderr_file: stderr,
+                                error: None,
+                            });
+                        streamed_workers.insert(process_index);
+                    }
+                    self.persist()?;
+                    subprocess_results.extend(runner.run_bounded_parallel_with_outputs(
                         &workers,
                         parallel.max_parallel,
                         cancellation,
+                        Some(outputs),
                     ));
                 }
                 if let Some(daemon) = private_daemon {
-                    subprocess_results.push(daemon.stop());
+                    subprocess_results[private_index.expect("private daemon result is reserved")] =
+                        daemon.stop();
                 }
                 let mut result = (parallel.aggregate)(&subprocess_results);
                 result.duration = check_started.elapsed();
-                self.record_parallel_result(&result, &subprocess_results, classify(&result))?;
+                self.record_parallel_result_inner(
+                    &result,
+                    &subprocess_results,
+                    classify(&result),
+                    &streamed_workers,
+                )?;
                 results.push(result);
                 continue;
             }
-            let mut start_error = None;
-            let result = {
-                let mut observer = |event: &ProcessEvent| {
-                    if let ProcessEvent::Started { task_name, pid, .. } = event {
-                        if let Err(error) = self.start_check(task_name, Some(*pid)) {
-                            start_error = Some(error);
-                            cancellation.cancel();
-                        }
-                    }
-                };
-                runner.run_one_with(command, cancellation, &mut observer)
-            };
-            if let Some(error) = start_error {
-                return Err(format!("cannot persist check start: {error}"));
-            }
-            self.record_result(&result, classify(&result))?;
+            let result = self.execute_recorded(runner, command, cancellation, &mut classify)?;
             results.push(result);
         }
 
@@ -564,6 +673,73 @@ impl ReportWriter {
         result: &TaskResult,
         findings: Vec<Finding>,
     ) -> Result<(), String> {
+        self.record_result_inner(result, findings, false, true)
+    }
+
+    fn record_streamed_result(
+        &mut self,
+        result: &TaskResult,
+        findings: Vec<Finding>,
+    ) -> Result<(), String> {
+        self.record_result_inner(result, findings, true, true)
+    }
+
+    fn prepare_stream_artifacts(&mut self, name: &str) -> Result<(File, File), String> {
+        let index = self
+            .report
+            .checks
+            .iter()
+            .position(|check| check.name == name && check.status == CheckStatus::Pending)
+            .ok_or_else(|| format!("no pending check named {name}"))?;
+        let stdout = format!("check-{index:03}-stdout.bin");
+        let stderr = format!("check-{index:03}-stderr.bin");
+        let out = private_file(&self.directory.join(&stdout), true)?;
+        let err = private_file(&self.directory.join(&stderr), true)?;
+        self.report.checks[index].stdout_file = Some(stdout);
+        self.report.checks[index].stderr_file = Some(stderr);
+        self.persist()?;
+        Ok((out, err))
+    }
+
+    fn prepare_subprocess_artifacts(
+        &mut self,
+        check_name: &str,
+        process_index: usize,
+        process_name: &str,
+    ) -> Result<(File, File), String> {
+        let check_index = self
+            .report
+            .checks
+            .iter()
+            .position(|check| check.name == check_name && check.status == CheckStatus::Running)
+            .ok_or("missing running parallel check")?;
+        let stdout = format!("check-{check_index:03}-worker-{process_index:03}-stdout.bin");
+        let stderr = format!("check-{check_index:03}-worker-{process_index:03}-stderr.bin");
+        let out = private_file(&self.directory.join(&stdout), true)?;
+        let err = private_file(&self.directory.join(&stderr), true)?;
+        self.report.checks[check_index]
+            .processes
+            .push(SubprocessReport {
+                name: process_name.to_owned(),
+                status: "Pending".into(),
+                pid: None,
+                duration_ms: 0,
+                exit_code: None,
+                stdout_file: stdout,
+                stderr_file: stderr,
+                error: None,
+            });
+        self.persist()?;
+        Ok((out, err))
+    }
+
+    fn record_result_inner(
+        &mut self,
+        result: &TaskResult,
+        findings: Vec<Finding>,
+        streamed: bool,
+        persist: bool,
+    ) -> Result<(), String> {
         self.ensure_running()?;
         let (index, check) = self
             .report
@@ -577,8 +753,10 @@ impl ReportWriter {
             .ok_or_else(|| format!("no pending or running check named {}", result.name))?;
         let stdout_file = format!("check-{index:03}-stdout.bin");
         let stderr_file = format!("check-{index:03}-stderr.bin");
-        write_private_file(&self.directory.join(&stdout_file), &result.stdout)?;
-        write_private_file(&self.directory.join(&stderr_file), &result.stderr)?;
+        if !streamed {
+            write_private_file(&self.directory.join(&stdout_file), &result.stdout)?;
+            write_private_file(&self.directory.join(&stderr_file), &result.stderr)?;
+        }
 
         check.status = match result.status {
             TaskStatus::Completed => CheckStatus::Completed,
@@ -602,7 +780,7 @@ impl ReportWriter {
         check.stderr_file = Some(stderr_file);
         check.error = result.error.clone();
         check.findings = findings;
-        self.persist()
+        if persist { self.persist() } else { Ok(()) }
     }
 
     pub fn record_parallel_result(
@@ -610,6 +788,21 @@ impl ReportWriter {
         result: &TaskResult,
         subprocesses: &[TaskResult],
         findings: Vec<Finding>,
+    ) -> Result<(), String> {
+        self.record_parallel_result_inner(
+            result,
+            subprocesses,
+            findings,
+            &std::collections::HashSet::new(),
+        )
+    }
+
+    fn record_parallel_result_inner(
+        &mut self,
+        result: &TaskResult,
+        subprocesses: &[TaskResult],
+        findings: Vec<Finding>,
+        streamed_workers: &std::collections::HashSet<usize>,
     ) -> Result<(), String> {
         let index = self
             .report
@@ -624,8 +817,10 @@ impl ReportWriter {
         for (worker_index, subprocess) in subprocesses.iter().enumerate() {
             let stdout_file = format!("check-{index:03}-worker-{worker_index:03}-stdout.bin");
             let stderr_file = format!("check-{index:03}-worker-{worker_index:03}-stderr.bin");
-            write_private_file(&self.directory.join(&stdout_file), &subprocess.stdout)?;
-            write_private_file(&self.directory.join(&stderr_file), &subprocess.stderr)?;
+            if !streamed_workers.contains(&worker_index) {
+                write_private_file(&self.directory.join(&stdout_file), &subprocess.stdout)?;
+                write_private_file(&self.directory.join(&stderr_file), &subprocess.stderr)?;
+            }
             process_reports.push(SubprocessReport {
                 name: subprocess.name.clone(),
                 status: format!("{:?}", subprocess.status),
@@ -637,7 +832,7 @@ impl ReportWriter {
                 error: subprocess.error.clone(),
             });
         }
-        self.record_result(result, findings)?;
+        self.record_result_inner(result, findings, false, false)?;
         self.report.checks[index].processes = process_reports;
         self.persist()
     }
@@ -905,7 +1100,7 @@ fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 fn private_file(path: &Path, create_new: bool) -> Result<File, String> {
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.read(true).write(true).create(true).truncate(true);
     if create_new {
         options.create_new(true).truncate(false);
     }

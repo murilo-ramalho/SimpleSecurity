@@ -456,13 +456,15 @@ fn prepare_dependency(
 
     println!("Starting package installation with explicit confirmation...");
     let install_command = install::pacman_install_command(install_name, &pacman, &[package_name]);
-    let installation = Runner::default().run_one(&install_command, cancellation);
+    let installation =
+        report.execute_recorded(&Runner::default(), &install_command, cancellation, |_| {
+            Vec::new()
+        })?;
     println!(
         "Installation process: {:?}, duration {} ms",
         installation.status,
         installation.duration.as_millis()
     );
-    report.record_result(&installation, Vec::new())?;
     if installation.status == TaskStatus::Interrupted {
         report.interrupt_with_signal(cancellation.signal().unwrap_or(libc::SIGINT))?;
         return Ok(DependencyState::Interrupted);

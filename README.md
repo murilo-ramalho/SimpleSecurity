@@ -16,7 +16,7 @@ O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a invest
 - Identificação de dependências ausentes, oferta explícita de instalação quando suportada e solicitação de privilégios apenas quando necessários.
 - Configuração padrão utilizável e acompanhamento local do estado, tempo e saída de cada processo.
 
-A aplicação não terá telemetria, execução automática, interface gráfica, banco de dados ou servidor. Não excluirá arquivos nem alterará automaticamente configurações de segurança. A atualização de assinaturas será uma operação explícita, pois acessa a rede e altera a base local. O relatório grava snapshots JSON após mudanças de etapa e preserva stdout/stderr em artefatos binários privados. O executor ainda mantém a saída de cada subprocesso em memória até seu término; ferramentas com saída extensa exigirão captura direta para arquivo antes da integração.
+A aplicação não terá telemetria, execução automática, interface gráfica, banco de dados ou servidor. Não excluirá arquivos nem alterará automaticamente configurações de segurança. A atualização de assinaturas será uma operação explícita, pois acessa a rede e altera a base local. O relatório registra mudanças de etapa em JSON e grava stdout/stderr progressivamente em artefatos binários privados. A saída também é mantida em memória para classificação; limitar esse consumo continua pendente antes de integrar ferramentas com saída extensa.
 
 ## Requisitos e instalação
 
@@ -90,7 +90,7 @@ O acompanhamento dos processos será local: estado, duração, saída, erros e c
 
 O modelo de relatório distingue detecções, avisos, erros, etapas concluídas, ignoradas e interrompidas. Uma porta aberta, um serviço ativo ou uma alteração em arquivo de pacote não comprova uma invasão. Arquivos inacessíveis e outras limitações devem ser informados.
 
-Relatórios ficam em `$XDG_STATE_HOME/simplesecurity/reports/` ou, sem `XDG_STATE_HOME`, em `~/.local/state/simplesecurity/reports/`. Os diretórios são privados (`0700` no Linux); manifestos JSON e artefatos de saída usam permissão `0600`. O manifesto é substituído atomicamente após cada atualização e stdout/stderr completos são mantidos em arquivos laterais. Relatórios podem conter caminhos, usuários, serviços, conexões e registros de autenticação; revise-os antes de compartilhar. `--report` mostra o último relatório e escapa caracteres de controle da saída externa. A gravação não pode garantir dados ainda em memória diante de falta de energia, `SIGKILL` ou falha de disco.
+Relatórios ficam em `$XDG_STATE_HOME/simplesecurity/reports/` ou, sem `XDG_STATE_HOME`, em `~/.local/state/simplesecurity/reports/`. Os diretórios são privados (`0700` no Linux); manifestos JSON e artefatos de saída usam permissão `0600`. O manifesto é substituído atomicamente após cada atualização; os arquivos laterais recebem stdout/stderr durante a execução. Relatórios podem conter caminhos, usuários, serviços, conexões e registros de autenticação; revise-os antes de compartilhar. `--report` mostra o último relatório e escapa caracteres de controle da saída externa. Uma interrupção abrupta pode deixar o estado em execução e a saída parcial; falta de energia, `SIGKILL` ou falha de disco podem impedir a gravação dos dados restantes.
 
 ## Documentação
 

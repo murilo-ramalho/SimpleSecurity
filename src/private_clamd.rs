@@ -5,8 +5,8 @@ use crate::{
     runner::{CancellationToken, TaskResult, TaskStatus},
 };
 use std::{
-    fs::{self, DirBuilder, OpenOptions},
-    io::{Read, Write},
+    fs::{self, DirBuilder, File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
     os::unix::{
         fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt},
         net::UnixStream,
@@ -81,12 +81,21 @@ pub struct PrivateClamd {
     child: Option<Child>,
     started: Instant,
     overridden: Vec<String>,
+    captured: Option<(File, File)>,
 }
 
 impl PrivateClamd {
     pub fn start(
         spec: &PrivateClamdSpec,
         cancellation: &CancellationToken,
+    ) -> Result<Self, Box<TaskResult>> {
+        Self::start_with_output(spec, cancellation, None)
+    }
+
+    pub fn start_with_output(
+        spec: &PrivateClamdSpec,
+        cancellation: &CancellationToken,
+        output: Option<(File, File)>,
     ) -> Result<Self, Box<TaskResult>> {
         let started = Instant::now();
         let failure = |status, error: String| {
@@ -150,6 +159,7 @@ impl PrivateClamd {
             child: None,
             started,
             overridden: Vec::new(),
+            captured: None,
         };
         let config = private_daemon_config(&native, &daemon.directory.join("clamd.sock"))
             .map_err(|e| failure(TaskStatus::Error, e))?;
@@ -169,18 +179,37 @@ impl PrivateClamd {
                 )
             })?;
         drop(config_file);
-        let stdout = private_file(&daemon.directory.join("stdout")).map_err(|e| {
-            failure(
-                TaskStatus::Error,
-                format!("cannot capture clamd output: {e}"),
-            )
-        })?;
-        let stderr = private_file(&daemon.directory.join("stderr")).map_err(|e| {
-            failure(
-                TaskStatus::Error,
-                format!("cannot capture clamd errors: {e}"),
-            )
-        })?;
+        let (stdout, stderr) = if let Some((stdout, stderr)) = output {
+            daemon.captured = Some((
+                stdout.try_clone().map_err(|e| {
+                    failure(
+                        TaskStatus::Error,
+                        format!("cannot capture clamd output: {e}"),
+                    )
+                })?,
+                stderr.try_clone().map_err(|e| {
+                    failure(
+                        TaskStatus::Error,
+                        format!("cannot capture clamd errors: {e}"),
+                    )
+                })?,
+            ));
+            (stdout, stderr)
+        } else {
+            let stdout = private_file(&daemon.directory.join("stdout")).map_err(|e| {
+                failure(
+                    TaskStatus::Error,
+                    format!("cannot capture clamd output: {e}"),
+                )
+            })?;
+            let stderr = private_file(&daemon.directory.join("stderr")).map_err(|e| {
+                failure(
+                    TaskStatus::Error,
+                    format!("cannot capture clamd errors: {e}"),
+                )
+            })?;
+            (stdout, stderr)
+        };
         let child = Command::new(&spec.program)
             .args(["--foreground", "--config-file"])
             .arg(daemon.config_path())
@@ -322,7 +351,30 @@ impl PrivateClamd {
                 }
             }
         }
-        match fs::read(self.directory.join("stdout")) {
+        let captured = self.captured.take();
+        let (stdout_bytes, stderr_bytes, mut stdout_handle) =
+            if let Some((mut out, mut err)) = captured {
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                let out_result = out
+                    .sync_all()
+                    .and_then(|_| out.seek(SeekFrom::Start(0)))
+                    .and_then(|_| out.read_to_end(&mut stdout))
+                    .map(|_| stdout);
+                let err_result = err
+                    .sync_all()
+                    .and_then(|_| err.seek(SeekFrom::Start(0)))
+                    .and_then(|_| err.read_to_end(&mut stderr))
+                    .map(|_| stderr);
+                (out_result, err_result, Some(out))
+            } else {
+                (
+                    fs::read(self.directory.join("stdout")),
+                    fs::read(self.directory.join("stderr")),
+                    None,
+                )
+            };
+        match stdout_bytes {
             Ok(bytes) => result.stdout = bytes,
             Err(error) => record_error(
                 &mut result,
@@ -330,15 +382,25 @@ impl PrivateClamd {
             ),
         }
         if !self.overridden.is_empty() {
-            result.stdout.extend_from_slice(
-                format!(
-                    "\nPrivate daemon overrides native infrastructure directives: {}\n",
-                    self.overridden.join(", ")
-                )
-                .as_bytes(),
+            let note = format!(
+                "\nPrivate daemon overrides native infrastructure directives: {}\n",
+                self.overridden.join(", ")
             );
+            result.stdout.extend_from_slice(note.as_bytes());
+            if let Some(file) = &mut stdout_handle {
+                if let Err(error) = file
+                    .seek(SeekFrom::End(0))
+                    .and_then(|_| file.write_all(note.as_bytes()))
+                    .and_then(|_| file.sync_all())
+                {
+                    record_error(
+                        &mut result,
+                        format!("cannot write private clamd summary: {error}"),
+                    );
+                }
+            }
         }
-        match fs::read(self.directory.join("stderr")) {
+        match stderr_bytes {
             Ok(bytes) => result.stderr = bytes,
             Err(error) => record_error(
                 &mut result,

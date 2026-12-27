@@ -136,6 +136,224 @@ fn stores_full_stdout_and_stderr_as_private_binary_artifacts() {
 }
 
 #[test]
+fn subprocess_output_is_available_in_report_before_process_exits() {
+    let temp = TestDir::new();
+    let mut report = store(&temp).create("default", vec![], ["stream"]).unwrap();
+    let directory = report.report_dir().to_path_buf();
+    let cancel = CancellationToken::new();
+    let task_cancel = cancel.clone();
+    let worker = std::thread::spawn(move || {
+        report
+            .execute_sequence(
+                &Runner::default(),
+                &[shell_task(
+                    "stream",
+                    "printf first; printf problem >&2; sleep 30",
+                )],
+                &task_cancel,
+                |_| vec![],
+            )
+            .unwrap();
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let stdout = directory.join("check-000-stdout.bin");
+    let stderr = directory.join("check-000-stderr.bin");
+    let mut observed = false;
+    while std::time::Instant::now() < deadline {
+        if fs::read(&stdout).ok().as_deref() == Some(b"first")
+            && fs::read(&stderr).ok().as_deref() == Some(b"problem")
+        {
+            observed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    cancel.cancel();
+    worker.join().unwrap();
+    assert!(
+        observed,
+        "both streams must be persisted while the process is running"
+    );
+    assert_eq!(fs::read(stdout).unwrap(), b"first");
+    assert_eq!(fs::read(stderr).unwrap(), b"problem");
+}
+
+#[test]
+fn parallel_worker_output_is_saved_before_the_worker_finishes() {
+    let temp = TestDir::new();
+    let mut report = store(&temp).create("default", vec![], ["clamav"]).unwrap();
+    let directory = report.report_dir().to_path_buf();
+    let token = CancellationToken::new();
+    let child_token = token.clone();
+    let worker = std::thread::spawn(move || {
+        let commands = [CommandSpec::new("clamav", "/not-run")];
+        let workers = [shell_task("clamav-worker-001", "printf partial; sleep 30")];
+        report
+            .execute_sequence_with_parallel(
+                &Runner::default(),
+                &commands,
+                &child_token,
+                Some(ParallelExecution {
+                    check_name: "clamav",
+                    commands: &workers,
+                    max_parallel: 1,
+                    preflight: None,
+                    lifecycle: None,
+                    aggregate: aggregate_first_as_clamav,
+                }),
+                |_| vec![],
+            )
+            .unwrap();
+    });
+    let artifact = directory.join("check-000-worker-000-stdout.bin");
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut observed = false;
+    while std::time::Instant::now() < deadline {
+        if fs::read(&artifact).ok().as_deref() == Some(b"partial") {
+            observed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    token.cancel();
+    worker.join().unwrap();
+    assert!(observed, "worker output should be persisted while running");
+    assert_eq!(fs::read(artifact).unwrap(), b"partial");
+}
+
+#[test]
+fn individually_executed_installation_saves_output_before_exit() {
+    let temp = TestDir::new();
+    let mut report = store(&temp).create("default", vec![], ["install"]).unwrap();
+    let artifact = report.report_dir().join("check-000-stdout.bin");
+    let token = CancellationToken::new();
+    let child_token = token.clone();
+    let worker = std::thread::spawn(move || {
+        report
+            .execute_recorded(
+                &Runner::default(),
+                &shell_task("install", "printf progress; sleep 30"),
+                &child_token,
+                |_| vec![],
+            )
+            .unwrap();
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut observed = false;
+    while std::time::Instant::now() < deadline {
+        if fs::read(&artifact).ok().as_deref() == Some(b"progress") {
+            observed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    token.cancel();
+    worker.join().unwrap();
+    assert!(observed);
+}
+
+#[test]
+fn parallel_preflight_output_is_saved_before_exit() {
+    let temp = TestDir::new();
+    let mut report = store(&temp).create("default", vec![], ["clamav"]).unwrap();
+    let artifact = report.report_dir().join("check-000-worker-000-stdout.bin");
+    let token = CancellationToken::new();
+    let child_token = token.clone();
+    let handle = std::thread::spawn(move || {
+        let commands = [CommandSpec::new("clamav", "/not-run")];
+        let workers = [shell_task("clamav-worker-001", "exit 0")];
+        report
+            .execute_sequence_with_parallel(
+                &Runner::default(),
+                &commands,
+                &child_token,
+                Some(ParallelExecution {
+                    check_name: "clamav",
+                    commands: &workers,
+                    max_parallel: 1,
+                    preflight: Some(shell_task(
+                        "clamav-privilege-check",
+                        "printf ready; sleep 30",
+                    )),
+                    lifecycle: None,
+                    aggregate: aggregate_first_as_clamav,
+                }),
+                |_| vec![],
+            )
+            .unwrap();
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut observed = false;
+    while std::time::Instant::now() < deadline {
+        if fs::read(&artifact).ok().as_deref() == Some(b"ready") {
+            observed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    token.cancel();
+    handle.join().unwrap();
+    assert!(observed, "preflight output must be available while running");
+}
+
+#[test]
+fn private_daemon_output_is_saved_while_waiting_for_readiness() {
+    let temp = TestDir::new();
+    let native = temp.path().join("native.conf");
+    fs::write(&native, "").unwrap();
+    let daemon = temp.path().join("fake-clamd");
+    fs::write(&daemon, "#!/bin/sh\nprintf starting; exec sleep 30\n").unwrap();
+    fs::set_permissions(&daemon, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut report = store(&temp).create("default", vec![], ["clamav"]).unwrap();
+    let artifact = report.report_dir().join("check-000-worker-001-stdout.bin");
+    let token = CancellationToken::new();
+    let child_token = token.clone();
+    let temp_base = temp.path().to_path_buf();
+    let handle = std::thread::spawn(move || {
+        let commands = [CommandSpec::new("clamav", "/not-run")];
+        let workers = [shell_task("clamav-worker-001", "exit 0")];
+        let lifecycle = DaemonLifecycle {
+            inspect: shell_task("clamav-daemon-state", "printf inactive"),
+            is_active: |_| Some(false),
+            private: Some(simplesecurity::private_clamd::PrivateClamdSpec {
+                program: daemon,
+                native_config: native,
+                temp_base,
+                timeout: Duration::from_secs(30),
+            }),
+        };
+        report
+            .execute_sequence_with_parallel(
+                &Runner::default(),
+                &commands,
+                &child_token,
+                Some(ParallelExecution {
+                    check_name: "clamav",
+                    commands: &workers,
+                    max_parallel: 1,
+                    preflight: None,
+                    lifecycle: Some(lifecycle),
+                    aggregate: aggregate_first_as_clamav,
+                }),
+                |_| vec![],
+            )
+            .unwrap();
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut observed = false;
+    while std::time::Instant::now() < deadline {
+        if fs::read(&artifact).ok().as_deref() == Some(b"starting") {
+            observed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    token.cancel();
+    handle.join().unwrap();
+    assert!(observed, "daemon output must be saved while starting");
+}
+
+#[test]
 fn summary_distinguishes_threats_warnings_errors_and_completed_checks() {
     let temp = TestDir::new();
     let mut report = store(&temp)

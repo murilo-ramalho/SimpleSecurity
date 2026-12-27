@@ -66,6 +66,29 @@ fn captures_large_stdout_and_stderr_without_pipe_deadlock() {
 }
 
 #[test]
+fn artifact_write_failure_is_reported_without_blocking_other_stream() {
+    let temp = TestDir::new();
+    let stdout = temp.path().join("readonly");
+    let stderr = temp.path().join("stderr");
+    fs::write(&stdout, b"").unwrap();
+    let readonly = fs::File::open(&stdout).unwrap();
+    let writable = fs::File::create(&stderr).unwrap();
+    let task = shell(
+        "write-failure",
+        "i=0; while [ $i -lt 50000 ]; do printf x; printf y >&2; i=$((i + 1)); done",
+    );
+    let result = Runner::default().run_one_with_output(
+        &task,
+        &CancellationToken::new(),
+        &mut |_| {},
+        Some((readonly, writable)),
+    );
+    assert_eq!(result.status, TaskStatus::Error);
+    assert!(result.error.unwrap().contains("cannot capture stdout"));
+    assert_eq!(fs::metadata(stderr).unwrap().len(), 50_000);
+}
+
+#[test]
 fn returns_nonzero_exit_as_failure_and_continues_sequence() {
     let tasks = [
         shell("first", "printf first; exit 7"),
