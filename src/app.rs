@@ -268,6 +268,10 @@ fn run_tools_audit_mode(
             Tool::Freshclam => crate::checks::freshclam::version_command(program),
             Tool::Ufw => crate::checks::ufw::status_command(program),
             Tool::Pacman => crate::checks::pacman::package_integrity_command(program),
+            Tool::Rkhunter => crate::checks::rkhunter::check_command(
+                program,
+                config.general.interactive && io::stdin().is_terminal(),
+            ),
             Tool::Opensnitch => {
                 let Some(systemctl) = arch_binary("systemctl") else {
                     report.skip_check(
@@ -337,6 +341,7 @@ fn run_tools_audit_mode(
                         .unwrap_or_default(),
                     "ufw" => crate::checks::ufw::classify_status_output(result, paths)?,
                     "pacman" => crate::checks::pacman::classify_integrity_output(result, paths)?,
+                    "rkhunter" => crate::checks::rkhunter::classify_output(result, paths)?,
                     "opensnitch" => {
                         crate::checks::opensnitch::classify_service_output(result, paths)?
                     }
@@ -370,6 +375,11 @@ fn tool_details(tool: Tool) -> Result<(&'static str, &'static str, &'static str)
             "pacman",
             "pacman",
             "integrity of installed package files, including available metadata",
+        )),
+        Tool::Rkhunter => Ok((
+            "rkhunter",
+            "rkhunter",
+            "Rkhunter local rootkit and integrity checks",
         )),
         Tool::Ufw => Ok(("ufw", "ufw", "UFW status and UFW-managed rules")),
         Tool::Opensnitch => Ok((

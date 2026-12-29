@@ -211,6 +211,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
                 Tool::Clamav
                     | Tool::Ufw
                     | Tool::Freshclam
+                    | Tool::Rkhunter
                     | Tool::Pacman
                     | Tool::Opensnitch
                     | Tool::Ss
@@ -238,6 +239,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
                 Tool::Clamav
                     | Tool::Ufw
                     | Tool::Freshclam
+                    | Tool::Rkhunter
                     | Tool::Pacman
                     | Tool::Opensnitch
                     | Tool::Ss

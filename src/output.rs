@@ -48,7 +48,7 @@ pub fn visit_text(
 }
 
 const LINE_PREVIEW_BYTES: usize = 8192;
-const LINE_TAIL_BYTES: usize = 8;
+const LINE_TAIL_BYTES: usize = 32;
 
 #[derive(Default)]
 pub struct OutputLine {
@@ -66,6 +66,10 @@ impl OutputLine {
 
     pub fn is_truncated(&self) -> bool {
         self.truncated
+    }
+
+    pub fn tail(&self) -> std::borrow::Cow<'_, str> {
+        String::from_utf8_lossy(&self.tail)
     }
 
     pub fn has_clamav_detection(&self) -> bool {
