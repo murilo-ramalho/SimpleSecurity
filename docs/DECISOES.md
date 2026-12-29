@@ -46,7 +46,7 @@ O limite fixo de aviso após 48 horas, a inspeção local e a atualização avul
 
 ## Relatórios e acompanhamento
 
-Cada execução terá diretório privado com `report.json` estruturado e arquivos laterais para stdout e stderr completos. O manifesto é atualizado atomicamente após o início e o término de cada etapa; saídas binárias são preservadas sem conversão no arquivo. Falhas de disco, energia, `SIGKILL` e saída ainda mantida em memória limitam essa garantia. Os caminhos são `$XDG_STATE_HOME/simplesecurity/reports/` ou `~/.local/state/simplesecurity/reports/`; diretórios usam `0700` e arquivos `0600` no Linux.
+Cada execução terá diretório privado com `report.json` estruturado e arquivos laterais para stdout e stderr completos. O manifesto é atualizado atomicamente após o início e o término de cada etapa; saídas binárias são preservadas sem conversão no arquivo. Falhas de disco, energia e `SIGKILL` limitam essa garantia. Na CLI, a memória de trabalho para ler os artefatos é limitada, e o manifesto mantém uma entrada por achado. Os caminhos são `$XDG_STATE_HOME/simplesecurity/reports/` ou `~/.local/state/simplesecurity/reports/`; diretórios usam `0700` e arquivos `0600` no Linux.
 
 Registrar estados, PID, início, término, duração, stdout, stderr, retorno e motivos de falha. CPU e memória podem ser amostradas quando mensuráveis, identificando limites de visibilidade e sem inventar dados. Todo acompanhamento fica local, sem transmissão externa.
 

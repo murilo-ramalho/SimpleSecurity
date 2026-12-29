@@ -10,7 +10,7 @@ use simplesecurity::{
     runner::{CancellationToken, CommandSpec, Runner, TaskStatus},
 };
 use std::{
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Write},
     process::ExitCode,
 };
 
@@ -196,7 +196,7 @@ fn run_tools_audit_mode(
                 report.skip_check(&check_name, reason)?;
                 continue;
             }
-            DependencyState::Interrupted => return finish_report(&report, &store),
+            DependencyState::Interrupted => return finish_report(&report),
         };
 
         println!("Checking {check_name}...");
@@ -293,55 +293,65 @@ fn run_tools_audit_mode(
     if commands.is_empty() {
         report.complete()?;
     } else {
-        let parallel = clamav_worker_commands
-            .as_ref()
-            .map(|worker_commands| ParallelExecution {
-                check_name: "clamav",
-                commands: worker_commands,
-                max_parallel: config.clamav.threads,
-                preflight: if config.general.interactive && io::stdin().is_terminal() {
-                    Some(crate::checks::clamav::privilege_preflight_command())
-                } else {
-                    None
+        let parallel = clamav_worker_commands.as_ref().map(|worker_commands| {
+            (
+                ParallelExecution {
+                    check_name: "clamav",
+                    commands: worker_commands,
+                    max_parallel: config.clamav.threads,
+                    preflight: if config.general.interactive && io::stdin().is_terminal() {
+                        Some(crate::checks::clamav::privilege_preflight_command())
+                    } else {
+                        None
+                    },
+                    lifecycle: Some(crate::checks::clamav::daemon_lifecycle(
+                        arch_binary("systemctl").unwrap_or_else(|| "/usr/bin/systemctl".into()),
+                    )),
+                    aggregate: crate::checks::clamav::aggregate_scan_results,
                 },
-                lifecycle: Some(crate::checks::clamav::daemon_lifecycle(
-                    arch_binary("systemctl").unwrap_or_else(|| "/usr/bin/systemctl".into()),
-                )),
-                aggregate: crate::checks::clamav::aggregate_scan_results,
-            });
-        report.execute_sequence_with_parallel(
+                crate::checks::clamav::aggregate_scan_output
+                    as simplesecurity::report::StreamedAggregation,
+            )
+        });
+        report.execute_sequence_streamed(
             &Runner::default(),
             &commands,
             &cancellation,
             parallel,
-            |result| match result.name.as_str() {
-                "clamav" => {
-                    let mut findings = crate::checks::clamav::classify_scan_result(
-                        result,
-                        config.clamav.threads,
-                        clamav_worker_count,
-                    );
-                    if let Some(input) = &clamav_input {
-                        findings.extend(input.findings.clone());
+            |result, paths| {
+                Ok(match result.name.as_str() {
+                    "clamav" => {
+                        let mut findings = crate::checks::clamav::classify_scan_output(
+                            paths,
+                            config.clamav.threads,
+                            clamav_worker_count,
+                        )?;
+                        if let Some(input) = &clamav_input {
+                            findings.extend(input.findings.clone());
+                        }
+                        findings
                     }
-                    findings
-                }
-                "freshclam" => freshclam_status
-                    .as_ref()
-                    .map(|status| status.findings.clone())
-                    .unwrap_or_default(),
-                "ufw" => crate::checks::ufw::classify_status(result),
-                "pacman" => crate::checks::pacman::classify_integrity_result(result),
-                "opensnitch" => crate::checks::opensnitch::classify_service_status(result),
-                "ss" => crate::checks::ss::classify_sockets(result),
-                "systemctl" => crate::checks::systemctl::classify_active_services(result),
-                "loginctl" => crate::checks::loginctl::classify_sessions(result),
-                "journalctl" => crate::checks::journalctl::classify_authentication_events(result),
-                _ => Vec::new(),
+                    "freshclam" => freshclam_status
+                        .as_ref()
+                        .map(|status| status.findings.clone())
+                        .unwrap_or_default(),
+                    "ufw" => crate::checks::ufw::classify_status_output(result, paths)?,
+                    "pacman" => crate::checks::pacman::classify_integrity_output(result, paths)?,
+                    "opensnitch" => {
+                        crate::checks::opensnitch::classify_service_output(result, paths)?
+                    }
+                    "ss" => crate::checks::ss::classify_sockets(result),
+                    "systemctl" => crate::checks::systemctl::classify_active_services(result),
+                    "loginctl" => crate::checks::loginctl::classify_sessions(result),
+                    "journalctl" => {
+                        crate::checks::journalctl::classify_authentication_events(result)
+                    }
+                    _ => Vec::new(),
+                })
             },
         )?;
     }
-    finish_report(&report, &store)
+    finish_report(&report)
 }
 
 fn tool_details(tool: Tool) -> Result<(&'static str, &'static str, &'static str), String> {
@@ -456,10 +466,12 @@ fn prepare_dependency(
 
     println!("Starting package installation with explicit confirmation...");
     let install_command = install::pacman_install_command(install_name, &pacman, &[package_name]);
-    let installation =
-        report.execute_recorded(&Runner::default(), &install_command, cancellation, |_| {
-            Vec::new()
-        })?;
+    let installation = report.execute_recorded_streamed(
+        &Runner::default(),
+        &install_command,
+        cancellation,
+        |_, _| Ok(Vec::new()),
+    )?;
     println!(
         "Installation process: {:?}, duration {} ms",
         installation.status,
@@ -490,9 +502,9 @@ fn arch_binary(name: &str) -> Option<std::path::PathBuf> {
     dependencies::find_executable(name, std::ffi::OsStr::new("/usr/bin"))
 }
 
-fn finish_report(report: &ReportWriter, store: &ReportStore) -> Result<ExitCode, String> {
-    if let Some(rendered) = store.render_latest()? {
-        print!("{rendered}");
-    }
+fn finish_report(report: &ReportWriter) -> Result<ExitCode, String> {
+    let mut output = io::BufWriter::new(io::stdout().lock());
+    report.write_to(&mut output)?;
+    output.flush().map_err(|error| error.to_string())?;
     Ok(ExitCode::from(report.report().exit_code()))
 }

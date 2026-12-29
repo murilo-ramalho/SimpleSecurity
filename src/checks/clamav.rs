@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
         fs::{MetadataExt, OpenOptionsExt},
@@ -12,7 +12,7 @@ use std::{
 };
 
 use simplesecurity::{
-    report::{Finding, FindingSeverity},
+    report::{Finding, FindingSeverity, OutputArtifacts},
     runner::{CommandSpec, Privilege, TaskResult, TaskStatus},
 };
 
@@ -427,46 +427,111 @@ pub fn paths_for_profile(configured: &[PathBuf], full: bool) -> Vec<PathBuf> {
 pub fn aggregate_scan_results(results: &[TaskResult]) -> TaskResult {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let has_detection = results.iter().any(worker_has_detection);
-    let mut errors = Vec::new();
     for result in results {
-        let header = format!(
-            "=== {} pid={:?} status={:?} duration_ms={} exit_code={:?} ===\n",
-            result.name,
-            result.pid,
-            result.status,
-            result.duration.as_millis(),
-            result.exit_code
-        );
-        stdout.extend_from_slice(header.as_bytes());
-        let daemon_output = result.name == "clamav-private-daemon";
-        if daemon_output {
-            stdout.extend_from_slice(b"Daemon output is stored in its subprocess artifact.\n");
+        write_scan_header(&mut stdout, result).expect("writing to a byte vector");
+        write_scan_header(&mut stderr, result).expect("writing to a byte vector");
+        if result.name == "clamav-private-daemon" {
+            write_daemon_notice(&mut stdout, &mut stderr).expect("writing to byte vectors");
         } else {
             stdout.extend_from_slice(&result.stdout);
-        }
-        if !daemon_output && !result.stdout.ends_with(b"\n") {
-            stdout.push(b'\n');
-        }
-        stderr.extend_from_slice(header.as_bytes());
-        if daemon_output {
-            stderr.extend_from_slice(b"Daemon errors are stored in its subprocess artifact.\n");
-        } else {
             stderr.extend_from_slice(&result.stderr);
-        }
-        if !daemon_output && !result.stderr.ends_with(b"\n") {
-            stderr.push(b'\n');
-        }
-        if let Some(error) = &result.error {
-            errors.push(format!("{}: {error}", result.name));
+            if !result.stdout.ends_with(b"\n") {
+                stdout.push(b'\n');
+            }
+            if !result.stderr.ends_with(b"\n") {
+                stderr.push(b'\n');
+            }
         }
     }
+    let detection_flags = results.iter().map(worker_has_detection).collect::<Vec<_>>();
+    let mut result = scan_result(results, &detection_flags);
+    result.stdout = stdout;
+    result.stderr = stderr;
+    result
+}
 
-    let incomplete_failure = results.iter().any(|result| {
+pub fn aggregate_scan_output(
+    results: &[TaskResult],
+    artifacts: &[OutputArtifacts],
+    stdout: &mut File,
+    stderr: &mut File,
+) -> Result<TaskResult, String> {
+    let mut detection_flags = Vec::with_capacity(results.len());
+    for (result, paths) in results.iter().zip(artifacts) {
+        write_scan_header(stdout, result)
+            .and_then(|_| write_scan_header(stderr, result))
+            .map_err(|error| format!("cannot write ClamAV aggregate header: {error}"))?;
+        if result.name == "clamav-private-daemon" {
+            write_daemon_notice(stdout, stderr)
+                .map_err(|error| format!("cannot write ClamAV daemon notice: {error}"))?;
+            detection_flags.push(false);
+            continue;
+        }
+        copy_scan_output(&paths.stdout, stdout)?;
+        copy_scan_output(&paths.stderr, stderr)?;
+
+        let mut detected = false;
+        if result.name.starts_with("clamav-worker-") {
+            for path in [&paths.stdout, &paths.stderr] {
+                super::read_output_lines(path, false, |line| {
+                    detected |= line.has_clamav_detection();
+                })?;
+            }
+        }
+        detection_flags.push(detected);
+    }
+    Ok(scan_result(results, &detection_flags))
+}
+
+fn copy_scan_output(path: &Path, output: &mut File) -> Result<(), String> {
+    let mut copy = || -> io::Result<()> {
+        let mut file = File::open(path)?;
+        let mut end = [0];
+        if file.metadata()?.len() != 0 {
+            file.seek(SeekFrom::End(-1))?;
+            file.read_exact(&mut end)?;
+            file.rewind()?;
+        }
+        io::copy(&mut file, output)?;
+        if end != *b"\n" {
+            output.write_all(b"\n")?;
+        }
+        Ok(())
+    };
+    copy().map_err(|error| format!("cannot aggregate ClamAV output {}: {error}", path.display()))
+}
+
+fn write_scan_header(output: &mut impl Write, result: &TaskResult) -> io::Result<()> {
+    writeln!(
+        output,
+        "=== {} pid={:?} status={:?} duration_ms={} exit_code={:?} ===",
+        result.name,
+        result.pid,
+        result.status,
+        result.duration.as_millis(),
+        result.exit_code
+    )
+}
+
+fn write_daemon_notice(stdout: &mut impl Write, stderr: &mut impl Write) -> io::Result<()> {
+    stdout.write_all(b"Daemon output is stored in its subprocess artifact.\n")?;
+    stderr.write_all(b"Daemon errors are stored in its subprocess artifact.\n")
+}
+
+fn scan_result(results: &[TaskResult], detections: &[bool]) -> TaskResult {
+    let has_detection = detections.contains(&true);
+    let errors = results
+        .iter()
+        .filter_map(|result| {
+            result
+                .error
+                .as_ref()
+                .map(|error| format!("{}: {error}", result.name))
+        })
+        .collect::<Vec<_>>();
+    let incomplete_failure = results.iter().zip(detections).any(|(result, detected)| {
         result.status != TaskStatus::Completed
-            && !(result.status == TaskStatus::Failed
-                && result.exit_code == Some(1)
-                && worker_has_detection(result))
+            && !(result.status == TaskStatus::Failed && result.exit_code == Some(1) && *detected)
     });
     let status = if results
         .iter()
@@ -520,8 +585,8 @@ pub fn aggregate_scan_results(results: &[TaskResult]) -> TaskResult {
                 .map(|result| result.duration)
                 .max()
                 .unwrap_or_default(),
-        stdout,
-        stderr,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
         error: (!errors.is_empty()).then(|| errors.join("; ")),
     }
 }
@@ -538,35 +603,66 @@ fn worker_has_detection(result: &TaskResult) -> bool {
     })
 }
 
-pub fn classify_scan_result(
+pub fn classify_scan_output(
+    paths: &OutputArtifacts,
+    requested_threads: usize,
+    worker_count: usize,
+) -> Result<Vec<Finding>, String> {
+    let mut findings = Vec::new();
+    for path in [&paths.stdout, &paths.stderr] {
+        super::read_output_lines(path, false, |line| {
+            if line.has_clamav_detection() {
+                if line.is_truncated() {
+                    findings.push(Finding::new(
+                        FindingSeverity::Threat,
+                        "ClamAV reported a detection on an unusually long line; review the full captured output.",
+                    ));
+                } else if let Some(finding) = detection_finding(line.text()) {
+                    findings.push(finding);
+                }
+            }
+        })?;
+    }
+    findings.push(scan_concurrency_finding(requested_threads, worker_count));
+    Ok(findings)
+}
+
+#[cfg(test)]
+fn classify_scan_result(
     result: &TaskResult,
     requested_threads: usize,
     worker_count: usize,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     for output in [&result.stdout, &result.stderr] {
-        for line in String::from_utf8_lossy(output).lines() {
-            let Some((path, verdict)) = line.rsplit_once(": ") else {
-                continue;
-            };
-            let Some(signature) = verdict.strip_suffix(" FOUND") else {
-                continue;
-            };
-            findings.push(Finding::new(
-                FindingSeverity::Threat,
-                format!(
-                    "ClamAV reported signature {signature} in {path}; review the file manually. SimpleSecurity did not modify it."
-                ),
-            ));
-        }
+        findings.extend(
+            String::from_utf8_lossy(output)
+                .lines()
+                .filter_map(detection_finding),
+        );
     }
-    findings.push(Finding::new(
+    findings.push(scan_concurrency_finding(requested_threads, worker_count));
+    findings
+}
+
+fn detection_finding(line: &str) -> Option<Finding> {
+    let (path, verdict) = line.rsplit_once(": ")?;
+    let signature = verdict.strip_suffix(" FOUND")?;
+    Some(Finding::new(
+        FindingSeverity::Threat,
+        format!(
+            "ClamAV reported signature {signature} in {path}; review the file manually. SimpleSecurity did not modify it."
+        ),
+    ))
+}
+
+fn scan_concurrency_finding(requested_threads: usize, worker_count: usize) -> Finding {
+    Finding::new(
         FindingSeverity::Warning,
         format!(
             "ClamAV configured up to {worker_count} concurrent scanner processes from {requested_threads} requested threads; the daemon's MaxThreads may lower effective scan parallelism and is not changed."
         ),
-    ));
-    findings
+    )
 }
 
 #[cfg(test)]
@@ -604,6 +700,65 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn recorded_parallel_scan_preserves_late_detections_and_complete_output() {
+        use simplesecurity::{
+            report::{CheckStatus, ParallelExecution, ReportStore},
+            runner::{CancellationToken, Runner},
+        };
+
+        let temp = TestDir::new();
+        let store = ReportStore::new(temp.path().join("state"));
+        let mut report = store.create("default", vec![], ["clamav"]).unwrap();
+        let commands = [CommandSpec::new("clamav", "/not-run")];
+        let script = "head -c 65536 /dev/zero | tr '\\000' x; \
+            printf ': LongSignature FOUND\\r\\n/tmp/clean: FOUND\\n'; \
+            printf '/tmp/fixture: LateSignature FOUND' >&2; exit 1";
+        let workers = [CommandSpec::new("clamav-worker-001", "/bin/sh").args(["-c", script])];
+        let results = report
+            .execute_sequence_streamed(
+                &Runner::default(),
+                &commands,
+                &CancellationToken::new(),
+                Some((
+                    ParallelExecution {
+                        check_name: "clamav",
+                        commands: &workers,
+                        max_parallel: 1,
+                        preflight: None,
+                        lifecycle: None,
+                        aggregate: aggregate_scan_results,
+                    },
+                    aggregate_scan_output,
+                )),
+                |_, paths| classify_scan_output(paths, 1, 1),
+            )
+            .unwrap();
+
+        assert!(results[0].stdout.is_empty() && results[0].stderr.is_empty());
+        assert_eq!(results[0].exit_code, Some(1));
+        let check = &report.report().checks[0];
+        assert_eq!(check.status, CheckStatus::Completed);
+        assert_eq!(report.report().summary.threats, 2);
+        assert!(
+            check
+                .findings
+                .iter()
+                .any(|finding| finding.message.contains("LateSignature"))
+        );
+        let worker_stdout =
+            fs::read(report.report_dir().join(&check.processes[0].stdout_file)).unwrap();
+        let aggregate_stdout = fs::read(
+            report
+                .report_dir()
+                .join(check.stdout_file.as_ref().unwrap()),
+        )
+        .unwrap();
+        assert!(worker_stdout.starts_with(&vec![b'x'; 65536]));
+        assert!(worker_stdout.ends_with(b": LongSignature FOUND\r\n/tmp/clean: FOUND\n"));
+        assert!(aggregate_stdout.ends_with(&worker_stdout));
     }
 
     #[test]

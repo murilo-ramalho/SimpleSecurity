@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     env,
     fs::{self, File, OpenOptions},
-    io::Write,
+    io::{self, Read, Write},
     path::{Component, Path, PathBuf},
     process,
     sync::atomic::{AtomicU64, Ordering},
@@ -96,6 +96,14 @@ pub struct SubprocessReport {
     pub stderr_file: String,
     pub error: Option<String>,
 }
+
+pub struct OutputArtifacts {
+    pub stdout: PathBuf,
+    pub stderr: PathBuf,
+}
+
+pub type StreamedAggregation =
+    fn(&[TaskResult], &[OutputArtifacts], &mut File, &mut File) -> Result<TaskResult, String>;
 
 pub struct ParallelExecution<'a> {
     pub check_name: &'a str,
@@ -282,25 +290,38 @@ impl ReportStore {
         let Some(path) = self.latest_manifest_path()? else {
             return Ok(None);
         };
-        let bytes = fs::read(&path)
+        let file = File::open(&path)
             .map_err(|error| format!("cannot read report {}: {error}", path.display()))?;
-        let report: AuditReport = serde_json::from_slice(&bytes)
+        let report: AuditReport = serde_json::from_reader(io::BufReader::new(file))
             .map_err(|error| format!("cannot parse report {}: {error}", path.display()))?;
         Ok(Some(report))
     }
 
     pub fn render_latest(&self) -> Result<Option<String>, String> {
+        let mut output = Vec::new();
+        if self.write_latest(&mut output)? {
+            Ok(Some(
+                String::from_utf8(output).expect("report rendering emits UTF-8"),
+            ))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn write_latest(&self, output: &mut impl Write) -> Result<bool, String> {
         let Some(path) = self.latest_manifest_path()? else {
-            return Ok(None);
+            return Ok(false);
         };
-        let bytes = fs::read(&path)
+        let file = File::open(&path)
             .map_err(|error| format!("cannot read report {}: {error}", path.display()))?;
-        let report: AuditReport = serde_json::from_slice(&bytes)
+        let report: AuditReport = serde_json::from_reader(io::BufReader::new(file))
             .map_err(|error| format!("cannot parse report {}: {error}", path.display()))?;
         let directory = path
             .parent()
             .ok_or_else(|| "invalid report directory".to_owned())?;
-        render_report(&report, directory).map(Some)
+        render_report(&report, directory, output)
+            .map_err(|error| format!("cannot display report {}: {error}", path.display()))?;
+        Ok(true)
     }
 
     fn latest_manifest_path(&self) -> Result<Option<PathBuf>, String> {
@@ -366,6 +387,11 @@ impl ReportWriter {
         &self.report
     }
 
+    pub fn write_to(&self, output: &mut impl Write) -> Result<(), String> {
+        render_report(&self.report, &self.directory, output)
+            .map_err(|error| format!("cannot display report {}: {error}", self.report.id))
+    }
+
     pub fn report_dir(&self) -> &Path {
         &self.directory
     }
@@ -384,9 +410,39 @@ impl ReportWriter {
     where
         F: FnOnce(&TaskResult) -> Vec<Finding>,
     {
-        let (stdout_file, stderr_file) = self.prepare_stream_artifacts(&command.name)?;
+        self.execute_recorded_inner(runner, command, cancellation, true, |result, _| {
+            Ok(classify(result))
+        })
+    }
+
+    /// Run with output stored only in the report artifacts, leaving the result buffers empty.
+    pub fn execute_recorded_streamed<F>(
+        &mut self,
+        runner: &Runner,
+        command: &CommandSpec,
+        cancellation: &CancellationToken,
+        classify: F,
+    ) -> Result<TaskResult, String>
+    where
+        F: FnOnce(&TaskResult, &OutputArtifacts) -> Result<Vec<Finding>, String>,
+    {
+        self.execute_recorded_inner(runner, command, cancellation, false, classify)
+    }
+
+    fn execute_recorded_inner<F>(
+        &mut self,
+        runner: &Runner,
+        command: &CommandSpec,
+        cancellation: &CancellationToken,
+        keep_output: bool,
+        classify: F,
+    ) -> Result<TaskResult, String>
+    where
+        F: FnOnce(&TaskResult, &OutputArtifacts) -> Result<Vec<Finding>, String>,
+    {
+        let (paths, (stdout_file, stderr_file)) = self.prepare_stream_artifacts(&command.name)?;
         let mut start_error = None;
-        let result = {
+        let mut result = {
             let mut observer = |event: &ProcessEvent| {
                 if let ProcessEvent::Started { task_name, pid, .. } = event {
                     if let Err(error) = self.start_check(task_name, Some(*pid)) {
@@ -395,17 +451,19 @@ impl ReportWriter {
                     }
                 }
             };
-            runner.run_one_with_output(
+            runner.run_captured(
                 command,
                 cancellation,
                 &mut observer,
                 Some((stdout_file, stderr_file)),
+                keep_output,
             )
         };
         if let Some(error) = start_error {
             return Err(format!("cannot persist check start: {error}"));
         }
-        self.record_streamed_result(&result, classify(&result))?;
+        let findings = classify_recorded(&mut result, |result| classify(result, &paths));
+        self.record_streamed_result(&result, findings)?;
         Ok(result)
     }
 
@@ -433,6 +491,52 @@ impl ReportWriter {
     where
         F: FnMut(&TaskResult) -> Vec<Finding>,
     {
+        self.execute_sequence_inner(
+            runner,
+            commands,
+            cancellation,
+            (parallel, None),
+            true,
+            |result, _| Ok(classify(result)),
+        )
+    }
+
+    /// Execute the audit without retaining raw output in the task results.
+    pub fn execute_sequence_streamed<F>(
+        &mut self,
+        runner: &Runner,
+        commands: &[CommandSpec],
+        cancellation: &CancellationToken,
+        parallel: Option<(ParallelExecution<'_>, StreamedAggregation)>,
+        classify: F,
+    ) -> Result<Vec<TaskResult>, String>
+    where
+        F: FnMut(&TaskResult, &OutputArtifacts) -> Result<Vec<Finding>, String>,
+    {
+        let (parallel, aggregate) = parallel.unzip();
+        self.execute_sequence_inner(
+            runner,
+            commands,
+            cancellation,
+            (parallel, aggregate),
+            false,
+            classify,
+        )
+    }
+
+    fn execute_sequence_inner<F>(
+        &mut self,
+        runner: &Runner,
+        commands: &[CommandSpec],
+        cancellation: &CancellationToken,
+        parallel: (Option<ParallelExecution<'_>>, Option<StreamedAggregation>),
+        keep_output: bool,
+        mut classify: F,
+    ) -> Result<Vec<TaskResult>, String>
+    where
+        F: FnMut(&TaskResult, &OutputArtifacts) -> Result<Vec<Finding>, String>,
+    {
+        let (parallel, aggregate) = parallel;
         self.ensure_running()?;
         let expected = self
             .report
@@ -485,18 +589,37 @@ impl ReportWriter {
                         &lifecycle.inspect.name,
                     )?;
                     streamed_workers.insert(position);
-                    let mut state = runner.run_one_with_output(
+                    let mut state = runner.run_captured(
                         &lifecycle.inspect,
                         cancellation,
                         &mut |_| {},
                         Some(output),
+                        keep_output,
                     );
+                    if !keep_output {
+                        let check = self
+                            .report
+                            .checks
+                            .iter()
+                            .find(|check| check.name == command.name)
+                            .expect("check artifacts were prepared");
+                        let path = self.directory.join(&check.processes[position].stdout_file);
+                        // systemctl returns one short state token. Treat oversized responses as unknown.
+                        let read = File::open(path)
+                            .and_then(|file| file.take(256).read_to_end(&mut state.stdout));
+                        if read.is_err() || state.stdout.len() == 256 {
+                            state.stdout.clear();
+                        }
+                    }
                     let active = (lifecycle.is_active)(&state);
                     if active == Some(false) && lifecycle.private.is_none() {
                         state.status = TaskStatus::Error;
                         state.error = Some(
                             "ClamAV service is inactive and no private daemon is available".into(),
                         );
+                    }
+                    if !keep_output {
+                        state.stdout.clear();
                     }
                     subprocess_results.push(state);
                     match active {
@@ -513,10 +636,11 @@ impl ReportWriter {
                                             "clamav-private-daemon",
                                         )?;
                                         streamed_workers.insert(position);
-                                        match PrivateClamd::start_with_output(
+                                        match PrivateClamd::start_captured(
                                             spec,
                                             cancellation,
                                             Some(output),
+                                            keep_output,
                                         ) {
                                             Ok(daemon) => {
                                                 private_index = Some(position);
@@ -566,11 +690,12 @@ impl ReportWriter {
                             &preflight.name,
                         )?;
                         streamed_workers.insert(position);
-                        let result = runner.run_one_with_output(
+                        let result = runner.run_captured(
                             preflight,
                             cancellation,
                             &mut |_| {},
                             Some(output),
+                            keep_output,
                         );
                         privilege_ready =
                             result.status == TaskStatus::Completed && result.exit_code == Some(0);
@@ -618,29 +743,75 @@ impl ReportWriter {
                         streamed_workers.insert(process_index);
                     }
                     self.persist()?;
-                    subprocess_results.extend(runner.run_bounded_parallel_with_outputs(
+                    subprocess_results.extend(runner.run_parallel(
                         &workers,
                         parallel.max_parallel,
                         cancellation,
                         Some(outputs),
+                        keep_output,
                     ));
                 }
                 if let Some(daemon) = private_daemon {
                     subprocess_results[private_index.expect("private daemon result is reserved")] =
                         daemon.stop();
                 }
-                let mut result = (parallel.aggregate)(&subprocess_results);
+                let (mut result, paths) = if let Some(aggregate) = aggregate {
+                    let check = self
+                        .report
+                        .checks
+                        .iter()
+                        .find(|check| check.name == command.name)
+                        .expect("parallel check exists");
+                    let artifacts = check
+                        .processes
+                        .iter()
+                        .map(|process| {
+                            self.artifact_paths(&process.stdout_file, &process.stderr_file)
+                        })
+                        .collect::<Vec<_>>();
+                    let (paths, (mut stdout, mut stderr)) =
+                        self.prepare_stream_artifacts(&command.name)?;
+                    let result =
+                        aggregate(&subprocess_results, &artifacts, &mut stdout, &mut stderr);
+                    let sync = stdout
+                        .sync_all()
+                        .and_then(|_| stderr.sync_all())
+                        .map_err(|error| format!("cannot sync aggregate artifacts: {error}"));
+                    let result = match result.and_then(|result| sync.map(|()| result)) {
+                        Ok(result) => result,
+                        Err(error) => {
+                            let mut result = (parallel.aggregate)(&subprocess_results);
+                            mark_output_error(&mut result, error);
+                            result
+                        }
+                    };
+                    (result, paths)
+                } else {
+                    // Buffered callbacks classify the result directly.
+                    (
+                        (parallel.aggregate)(&subprocess_results),
+                        self.artifact_paths("", ""),
+                    )
+                };
                 result.duration = check_started.elapsed();
+                let findings = classify_recorded(&mut result, |result| classify(result, &paths));
                 self.record_parallel_result_inner(
                     &result,
                     &subprocess_results,
-                    classify(&result),
+                    findings,
                     &streamed_workers,
+                    !keep_output,
                 )?;
                 results.push(result);
                 continue;
             }
-            let result = self.execute_recorded(runner, command, cancellation, &mut classify)?;
+            let result = self.execute_recorded_inner(
+                runner,
+                command,
+                cancellation,
+                keep_output,
+                &mut classify,
+            )?;
             results.push(result);
         }
 
@@ -684,21 +855,35 @@ impl ReportWriter {
         self.record_result_inner(result, findings, true, true)
     }
 
-    fn prepare_stream_artifacts(&mut self, name: &str) -> Result<(File, File), String> {
+    fn artifact_paths(&self, stdout: &str, stderr: &str) -> OutputArtifacts {
+        OutputArtifacts {
+            stdout: self.directory.join(stdout),
+            stderr: self.directory.join(stderr),
+        }
+    }
+
+    fn prepare_stream_artifacts(
+        &mut self,
+        name: &str,
+    ) -> Result<(OutputArtifacts, (File, File)), String> {
         let index = self
             .report
             .checks
             .iter()
-            .position(|check| check.name == name && check.status == CheckStatus::Pending)
-            .ok_or_else(|| format!("no pending check named {name}"))?;
+            .position(|check| {
+                check.name == name
+                    && matches!(check.status, CheckStatus::Pending | CheckStatus::Running)
+            })
+            .ok_or_else(|| format!("no pending or running check named {name}"))?;
         let stdout = format!("check-{index:03}-stdout.bin");
         let stderr = format!("check-{index:03}-stderr.bin");
-        let out = private_file(&self.directory.join(&stdout), true)?;
-        let err = private_file(&self.directory.join(&stderr), true)?;
+        let paths = self.artifact_paths(&stdout, &stderr);
+        let out = private_file(&paths.stdout, true)?;
+        let err = private_file(&paths.stderr, true)?;
         self.report.checks[index].stdout_file = Some(stdout);
         self.report.checks[index].stderr_file = Some(stderr);
         self.persist()?;
-        Ok((out, err))
+        Ok((paths, (out, err)))
     }
 
     fn prepare_subprocess_artifacts(
@@ -794,6 +979,7 @@ impl ReportWriter {
             subprocesses,
             findings,
             &std::collections::HashSet::new(),
+            false,
         )
     }
 
@@ -803,6 +989,7 @@ impl ReportWriter {
         subprocesses: &[TaskResult],
         findings: Vec<Finding>,
         streamed_workers: &std::collections::HashSet<usize>,
+        streamed_check: bool,
     ) -> Result<(), String> {
         let index = self
             .report
@@ -832,7 +1019,7 @@ impl ReportWriter {
                 error: subprocess.error.clone(),
             });
         }
-        self.record_result_inner(result, findings, false, false)?;
+        self.record_result_inner(result, findings, streamed_check, false)?;
         self.report.checks[index].processes = process_reports;
         self.persist()
     }
@@ -906,13 +1093,13 @@ impl ReportWriter {
 
     fn persist(&mut self) -> Result<(), String> {
         self.report.refresh_summary();
-        let bytes = serde_json::to_vec_pretty(&self.report)
-            .map_err(|error| format!("cannot serialize report: {error}"))?;
         let temporary_path = self.directory.join(".report.json.tmp");
-        let mut file = private_file(&temporary_path, false)?;
-        file.write_all(&bytes)
-            .map_err(|error| format!("cannot write report: {error}"))?;
-        file.sync_all()
+        let mut output = io::BufWriter::new(private_file(&temporary_path, false)?);
+        serde_json::to_writer_pretty(&mut output, &self.report)
+            .map_err(|error| format!("cannot serialize report: {error}"))?;
+        output
+            .flush()
+            .and_then(|_| output.get_ref().sync_all())
             .map_err(|error| format!("cannot sync report: {error}"))?;
         fs::rename(&temporary_path, self.report_path())
             .map_err(|error| format!("cannot replace report: {error}"))?;
@@ -922,73 +1109,96 @@ impl ReportWriter {
     }
 }
 
-fn render_report(report: &AuditReport, directory: &Path) -> Result<String, String> {
-    let mut output = format!(
+fn classify_recorded(
+    result: &mut TaskResult,
+    classify: impl FnOnce(&TaskResult) -> Result<Vec<Finding>, String>,
+) -> Vec<Finding> {
+    match classify(result) {
+        Ok(findings) => findings,
+        Err(error) => {
+            mark_output_error(result, error);
+            Vec::new()
+        }
+    }
+}
+
+fn mark_output_error(result: &mut TaskResult, error: String) {
+    if !matches!(
+        result.status,
+        TaskStatus::Interrupted | TaskStatus::TimedOut
+    ) {
+        result.status = TaskStatus::Error;
+    }
+    result.error = Some(match result.error.take() {
+        Some(previous) => format!("{previous}; {error}"),
+        None => error,
+    });
+}
+
+fn render_report(
+    report: &AuditReport,
+    directory: &Path,
+    output: &mut impl Write,
+) -> io::Result<()> {
+    write!(
+        output,
         "SimpleSecurity report {}\nStatus: {:?}\nProfile: {}\nStarted (Unix ms): {}\n",
         safe_text(&report.id),
         report.status,
         safe_text(&report.profile),
         report.started_at_unix_ms
-    );
+    )?;
     if let Some(duration) = report.duration_ms {
-        output.push_str(&format!("Duration: {duration} ms\n"));
+        writeln!(output, "Duration: {duration} ms")?;
     }
     if !report.scope.is_empty() {
-        output.push_str("Scope:\n");
+        writeln!(output, "Scope:")?;
         for path in &report.scope {
-            output.push_str(&format!("  {}\n", safe_text(path)));
+            writeln!(output, "  {}", safe_text(path))?;
         }
     }
-    output.push_str(&format!(
-        "Summary: threats={}, warnings={}, errors={}, completed={}, skipped={}, interrupted={}\n",
+    writeln!(
+        output,
+        "Summary: threats={}, warnings={}, errors={}, completed={}, skipped={}, interrupted={}",
         report.summary.threats,
         report.summary.warnings,
         report.summary.errors,
         report.summary.completed,
         report.summary.skipped,
         report.summary.interrupted
-    ));
+    )?;
     for check in &report.checks {
-        output.push_str(&format!("\n{}: {:?}", safe_text(&check.name), check.status));
+        write!(output, "\n{}: {:?}", safe_text(&check.name), check.status)?;
         if let Some(duration) = check.duration_ms {
-            output.push_str(&format!(" ({duration} ms)"));
+            write!(output, " ({duration} ms)")?;
         }
-        output.push('\n');
+        writeln!(output)?;
         if let Some(error) = &check.error {
-            output.push_str(&format!("  Error: {}\n", safe_text(error)));
+            writeln!(output, "  Error: {}", safe_text(error))?;
         }
         if let Some(note) = &check.note {
-            output.push_str(&format!("  Note: {}\n", safe_text(note)));
+            writeln!(output, "  Note: {}", safe_text(note))?;
         }
         for finding in &check.findings {
-            output.push_str(&format!(
-                "  {:?}: {}\n",
+            writeln!(
+                output,
+                "  {:?}: {}",
                 finding.severity,
                 safe_text(&finding.message)
-            ));
+            )?;
         }
-        append_artifact(
-            &mut output,
-            directory,
-            "stdout",
-            check.stdout_file.as_deref(),
-        )?;
-        append_artifact(
-            &mut output,
-            directory,
-            "stderr",
-            check.stderr_file.as_deref(),
-        )?;
+        append_artifact(output, directory, "stdout", check.stdout_file.as_deref())?;
+        append_artifact(output, directory, "stderr", check.stderr_file.as_deref())?;
         for process in &check.processes {
             if process.name == "clamav-private-daemon" {
                 append_artifact(
-                    &mut output,
+                    output,
                     directory,
                     "private daemon stdout",
                     Some(&process.stdout_file),
                 )?;
                 append_artifact(
-                    &mut output,
+                    output,
                     directory,
                     "private daemon stderr",
                     Some(&process.stderr_file),
@@ -996,15 +1206,15 @@ fn render_report(report: &AuditReport, directory: &Path) -> Result<String, Strin
             }
         }
     }
-    Ok(output)
+    Ok(())
 }
 
 fn append_artifact(
-    output: &mut String,
+    output: &mut impl Write,
     directory: &Path,
     label: &str,
     filename: Option<&str>,
-) -> Result<(), String> {
+) -> io::Result<()> {
     let Some(filename) = filename else {
         return Ok(());
     };
@@ -1012,26 +1222,77 @@ fn append_artifact(
     if relative.components().count() != 1
         || !matches!(relative.components().next(), Some(Component::Normal(_)))
     {
-        return Err(format!("invalid artifact path in report: {filename}"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid artifact path in report: {filename}"),
+        ));
     }
     let path = directory.join(relative);
-    let metadata = fs::symlink_metadata(&path)
-        .map_err(|error| format!("cannot inspect report artifact {}: {error}", path.display()))?;
+    let metadata = fs::symlink_metadata(&path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("cannot inspect report artifact {}: {error}", path.display()),
+        )
+    })?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(format!("invalid report artifact: {}", path.display()));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid report artifact: {}", path.display()),
+        ));
     }
-    let bytes = fs::read(&path)
-        .map_err(|error| format!("cannot read report artifact {}: {error}", path.display()))?;
-    let text = String::from_utf8_lossy(&bytes);
-    if !text.is_empty() {
-        output.push_str(&format!("  {label}:\n"));
-        for line in text.lines() {
-            output.push_str("    ");
-            output.push_str(&safe_text(line));
-            output.push('\n');
+    let file = File::open(&path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("cannot open report artifact {}: {error}", path.display()),
+        )
+    })?;
+    let mut started = false;
+    let mut line_start = true;
+    let mut pending_cr = false;
+    crate::output::visit_text(file, |text| {
+        if !started {
+            writeln!(output, "  {label}:")?;
+            started = true;
         }
+        for character in text.chars() {
+            if line_start {
+                output.write_all(b"    ")?;
+                line_start = false;
+            }
+            if pending_cr && character != '\n' {
+                output.write_all(b"\\x0d")?;
+            }
+            pending_cr = character == '\r';
+            if character == '\n' {
+                writeln!(output)?;
+                line_start = true;
+            } else if !pending_cr {
+                write_safe_char(output, character)?;
+            }
+        }
+        Ok(())
+    })?;
+    if pending_cr {
+        output.write_all(b"\\x0d")?;
+    }
+    if !line_start {
+        writeln!(output)?;
     }
     Ok(())
+}
+
+fn write_safe_char(output: &mut impl Write, character: char) -> io::Result<()> {
+    if character != '\t' && character.is_control() {
+        let code = character as u32;
+        if code <= 0xff {
+            write!(output, "\\x{code:02x}")
+        } else {
+            write!(output, "\\u{{{code:x}}}")
+        }
+    } else {
+        let mut utf8 = [0; 4];
+        output.write_all(character.encode_utf8(&mut utf8).as_bytes())
+    }
 }
 
 fn safe_text(text: &str) -> String {

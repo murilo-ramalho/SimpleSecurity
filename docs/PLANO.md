@@ -144,7 +144,7 @@ Referências do ambiente estão na [documentação de execução Docker](https:/
 
 Cada fase pode gerar vários commits focados, com documentação acompanhando o código. Antes de cada commit, revisar `git status` e o diff, incluir apenas arquivos da entrega e preservar alterações preexistentes do usuário. Commits são feitos no repositório local pelo agente, fora do container de testes, que não recebe `.git`.
 
-O relatório recebe stdout e stderr progressivamente em artefatos privados, inclusive dos subprocessos paralelos e do daemon privado. A classificação ainda mantém saídas completas em memória, e a consulta de relatórios também pode carregá-las integralmente. Antes de integrar ferramentas com saída potencialmente extensa, limitar esse consumo preservando a classificação correta e os artefatos completos.
+O relatório recebe stdout e stderr progressivamente em artefatos privados, inclusive dos subprocessos paralelos e do daemon privado. A CLI classifica e exibe os artefatos em blocos, preservando os bytes completos no disco. O manifesto em memória cresce com a quantidade de achados, e a classificação registra uma mensagem resumida para uma linha de detecção excepcionalmente longa, com o detalhe no artefato.
 
 ## Referências oficiais
 

@@ -137,10 +137,12 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode, String>
 
     if cli.report {
         let store = ReportStore::from_environment()?;
-        match store.render_latest()? {
-            Some(report) => print!("{report}"),
-            None => println!("No reports found."),
+        use std::io::Write;
+        let mut output = std::io::BufWriter::new(std::io::stdout().lock());
+        if !store.write_latest(&mut output)? {
+            writeln!(output, "No reports found.").map_err(|error| error.to_string())?;
         }
+        output.flush().map_err(|error| error.to_string())?;
         return Ok(ExitCode::SUCCESS);
     }
 

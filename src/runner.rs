@@ -217,6 +217,17 @@ impl Runner {
         cancellation: &CancellationToken,
         outputs: Option<Vec<(File, File)>>,
     ) -> Vec<TaskResult> {
+        self.run_parallel(tasks, max_parallel, cancellation, outputs, true)
+    }
+
+    pub(crate) fn run_parallel(
+        &self,
+        tasks: &[CommandSpec],
+        max_parallel: usize,
+        cancellation: &CancellationToken,
+        outputs: Option<Vec<(File, File)>>,
+        keep_output: bool,
+    ) -> Vec<TaskResult> {
         if tasks.is_empty() {
             return Vec::new();
         }
@@ -275,7 +286,7 @@ impl Runner {
                                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                                         .take()
                                 });
-                            self.run_one_with_output(task, cancellation, &mut |_| {}, output)
+                            self.run_captured(task, cancellation, &mut |_| {}, output, keep_output)
                         }))
                         .unwrap_or_else(|_| {
                             TaskResult::not_started(
@@ -366,6 +377,20 @@ impl Runner {
     where
         F: FnMut(&ProcessEvent),
     {
+        self.run_captured(task, cancellation, observer, output, true)
+    }
+
+    pub(crate) fn run_captured<F>(
+        &self,
+        task: &CommandSpec,
+        cancellation: &CancellationToken,
+        observer: &mut F,
+        output: Option<(File, File)>,
+        keep_output: bool,
+    ) -> TaskResult
+    where
+        F: FnMut(&ProcessEvent),
+    {
         let started = Instant::now();
         if cancellation.is_cancelled() {
             let result = TaskResult::not_started(
@@ -440,10 +465,20 @@ impl Runner {
             Some((stdout, stderr)) => (Some(stdout), Some(stderr)),
             None => (None, None),
         };
-        let stdout_reader =
-            read_stream(child.stdout.take(), task.interactive_io, false, stdout_file);
-        let stderr_reader =
-            read_stream(child.stderr.take(), task.interactive_io, true, stderr_file);
+        let stdout_reader = read_stream(
+            child.stdout.take(),
+            task.interactive_io,
+            false,
+            stdout_file,
+            keep_output,
+        );
+        let stderr_reader = read_stream(
+            child.stderr.take(),
+            task.interactive_io,
+            true,
+            stderr_file,
+            keep_output,
+        );
         let mut status = TaskStatus::Completed;
         let mut error = None;
         let exit_status = loop {
@@ -524,6 +559,7 @@ fn read_stream<R: Read + Send + 'static>(
     forward_to_terminal: bool,
     stderr: bool,
     mut artifact: Option<File>,
+    keep_output: bool,
 ) -> thread::JoinHandle<io::Result<Vec<u8>>> {
     thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -535,7 +571,9 @@ fn read_stream<R: Read + Send + 'static>(
                 if length == 0 {
                     break;
                 }
-                bytes.extend_from_slice(&buffer[..length]);
+                if keep_output {
+                    bytes.extend_from_slice(&buffer[..length]);
+                }
                 if artifact_error.is_none() {
                     if let Some(file) = &mut artifact {
                         if let Err(error) = file.write_all(&buffer[..length]) {

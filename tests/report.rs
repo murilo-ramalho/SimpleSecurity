@@ -4,6 +4,7 @@ use simplesecurity::{
 };
 use std::{
     fs,
+    io::{Read, Seek, SeekFrom},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -176,6 +177,56 @@ fn subprocess_output_is_available_in_report_before_process_exits() {
     );
     assert_eq!(fs::read(stdout).unwrap(), b"first");
     assert_eq!(fs::read(stderr).unwrap(), b"problem");
+}
+
+#[test]
+fn recorded_streams_keep_full_artifacts_and_classify_the_end_without_retaining_output() {
+    let temp = TestDir::new();
+    let mut report = store(&temp).create("default", vec![], ["stream"]).unwrap();
+    let command = shell_task(
+        "stream",
+        "head -c 8388608 /dev/zero; printf 'last stdout'; \
+         head -c 8388608 /dev/zero >&2; printf 'last warning' >&2",
+    );
+    let result = report
+        .execute_recorded_streamed(
+            &Runner::default(),
+            &command,
+            &CancellationToken::new(),
+            |result, paths| {
+                assert_eq!(result.status, TaskStatus::Completed);
+                assert!(result.stdout.is_empty());
+                assert!(result.stderr.is_empty());
+                for (path, expected_tail) in [
+                    (&paths.stdout, b"last stdout".as_slice()),
+                    (&paths.stderr, b"last warning".as_slice()),
+                ] {
+                    let mut artifact = fs::File::open(path).unwrap();
+                    assert_eq!(
+                        artifact.metadata().unwrap().len(),
+                        8388608 + expected_tail.len() as u64
+                    );
+                    artifact
+                        .seek(SeekFrom::End(-(expected_tail.len() as i64)))
+                        .unwrap();
+                    let mut tail = [0; 12];
+                    artifact
+                        .read_exact(&mut tail[..expected_tail.len()])
+                        .unwrap();
+                    assert_eq!(&tail[..expected_tail.len()], expected_tail);
+                }
+                Ok(vec![Finding::new(FindingSeverity::Warning, "last warning")])
+            },
+        )
+        .unwrap();
+    report.complete().unwrap();
+    assert!(result.stdout.is_empty());
+    assert!(result.stderr.is_empty());
+    assert_eq!(report.report().summary.warnings, 1);
+    assert_eq!(
+        report.report().checks[0].findings[0].message,
+        "last warning"
+    );
 }
 
 #[test]

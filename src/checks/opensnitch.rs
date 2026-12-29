@@ -17,19 +17,42 @@ pub fn service_status_command(program: PathBuf) -> CommandSpec {
     ])
 }
 
-pub fn classify_service_status(result: &TaskResult) -> Vec<Finding> {
+pub fn classify_service_output(
+    result: &TaskResult,
+    paths: &simplesecurity::report::OutputArtifacts,
+) -> Result<Vec<Finding>, String> {
+    if result.status != TaskStatus::Completed {
+        return Ok(Vec::new());
+    }
+    let mut states = Vec::with_capacity(2);
+    super::read_output_lines(&paths.stdout, true, |line| {
+        let state = line.text().trim();
+        if states.len() < 2 && !state.is_empty() {
+            let mut state = state.to_owned();
+            if line.is_truncated() {
+                state.push('…');
+            }
+            states.push(state);
+        }
+    })?;
+    let mut states = states.iter().map(String::as_str);
+    Ok(service_findings(states.next(), states.next()))
+}
+
+#[cfg(test)]
+fn classify_service_status(result: &TaskResult) -> Vec<Finding> {
     if result.status != TaskStatus::Completed {
         return Vec::new();
     }
-
     let output = String::from_utf8_lossy(&result.stdout);
     let mut states = output
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty());
-    let load_state = states.next();
-    let active_state = states.next();
+    service_findings(states.next(), states.next())
+}
 
+fn service_findings(load_state: Option<&str>, active_state: Option<&str>) -> Vec<Finding> {
     match (load_state, active_state) {
         (Some("not-found"), _) => vec![Finding::new(
             FindingSeverity::Warning,

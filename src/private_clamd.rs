@@ -82,6 +82,7 @@ pub struct PrivateClamd {
     started: Instant,
     overridden: Vec<String>,
     captured: Option<(File, File)>,
+    keep_output: bool,
 }
 
 impl PrivateClamd {
@@ -96,6 +97,15 @@ impl PrivateClamd {
         spec: &PrivateClamdSpec,
         cancellation: &CancellationToken,
         output: Option<(File, File)>,
+    ) -> Result<Self, Box<TaskResult>> {
+        Self::start_captured(spec, cancellation, output, true)
+    }
+
+    pub(crate) fn start_captured(
+        spec: &PrivateClamdSpec,
+        cancellation: &CancellationToken,
+        output: Option<(File, File)>,
+        keep_output: bool,
     ) -> Result<Self, Box<TaskResult>> {
         let started = Instant::now();
         let failure = |status, error: String| {
@@ -160,6 +170,7 @@ impl PrivateClamd {
             started,
             overridden: Vec::new(),
             captured: None,
+            keep_output,
         };
         let config = private_daemon_config(&native, &daemon.directory.join("clamd.sock"))
             .map_err(|e| failure(TaskStatus::Error, e))?;
@@ -356,16 +367,20 @@ impl PrivateClamd {
             if let Some((mut out, mut err)) = captured {
                 let mut stdout = Vec::new();
                 let mut stderr = Vec::new();
-                let out_result = out
-                    .sync_all()
-                    .and_then(|_| out.seek(SeekFrom::Start(0)))
-                    .and_then(|_| out.read_to_end(&mut stdout))
-                    .map(|_| stdout);
-                let err_result = err
-                    .sync_all()
-                    .and_then(|_| err.seek(SeekFrom::Start(0)))
-                    .and_then(|_| err.read_to_end(&mut stderr))
-                    .map(|_| stderr);
+                let out_result = out.sync_all().and_then(|_| {
+                    if self.keep_output {
+                        out.seek(SeekFrom::Start(0))?;
+                        out.read_to_end(&mut stdout)?;
+                    }
+                    Ok(stdout)
+                });
+                let err_result = err.sync_all().and_then(|_| {
+                    if self.keep_output {
+                        err.seek(SeekFrom::Start(0))?;
+                        err.read_to_end(&mut stderr)?;
+                    }
+                    Ok(stderr)
+                });
                 (out_result, err_result, Some(out))
             } else {
                 (
@@ -386,7 +401,9 @@ impl PrivateClamd {
                 "\nPrivate daemon overrides native infrastructure directives: {}\n",
                 self.overridden.join(", ")
             );
-            result.stdout.extend_from_slice(note.as_bytes());
+            if self.keep_output {
+                result.stdout.extend_from_slice(note.as_bytes());
+            }
             if let Some(file) = &mut stdout_handle {
                 if let Err(error) = file
                     .seek(SeekFrom::End(0))

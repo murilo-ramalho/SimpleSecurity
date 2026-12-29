@@ -16,7 +16,7 @@ O SimpleSecurity não é um antivírus próprio. Seus resultados ajudam a invest
 - Identificação de dependências ausentes, oferta explícita de instalação quando suportada e solicitação de privilégios apenas quando necessários.
 - Configuração padrão utilizável e acompanhamento local do estado, tempo e saída de cada processo.
 
-A aplicação não terá telemetria, execução automática, interface gráfica, banco de dados ou servidor. Não excluirá arquivos nem alterará automaticamente configurações de segurança. A atualização de assinaturas será uma operação explícita, pois acessa a rede e altera a base local. O relatório registra mudanças de etapa em JSON e grava stdout/stderr progressivamente em artefatos binários privados. A saída também é mantida em memória para classificação; limitar esse consumo continua pendente antes de integrar ferramentas com saída extensa.
+A aplicação não terá telemetria, execução automática, interface gráfica, banco de dados ou servidor. Não excluirá arquivos nem alterará automaticamente configurações de segurança. A atualização de assinaturas será uma operação explícita, pois acessa a rede e altera a base local. O relatório registra mudanças de etapa em JSON e grava stdout/stderr progressivamente em artefatos binários privados. A CLI classifica a saída lendo os artefatos em blocos e exibe os relatórios sem acumular o conteúdo bruto em memória.
 
 ## Requisitos e instalação
 
